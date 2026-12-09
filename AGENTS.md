@@ -6,6 +6,12 @@ These rules apply to all collaborators working in the OpenMind repository.
 - Manage Python dependencies and run commands with `uv` (`uv sync --extra dev`, `uv run pytest`, `uv run openmind ...`).
 - Never commit `.env`, API keys, or local SQLite databases (`data/*.db`).
 
+## Git Branch & PR Workflow (Per Chat / Thread)
+- Never commit directly to `main` during task work.
+- For each new chat or thread, pull the latest `main` and create a separate branch (for example `feat/<topic>`, `fix/<topic>`, or `thread/<topic>`).
+- Keep all edits, commits, and test checks (`uv run pytest`) isolated to that thread's branch.
+- Once verified, push the branch, open a Pull Request to `main`, and merge the PR into `main` (deleting the merged branch afterwards).
+
 ## Data, Criteria & Presets Integrity
 - Always persist crawled raw signals to SQLite (`data/openmind.db`) before running extraction or scoring.
 - Evaluate ideas only against the 8 standardized analytical criteria defined in `src/openmind/criteria.py`.
