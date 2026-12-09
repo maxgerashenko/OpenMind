@@ -1,0 +1,145 @@
+"""Command-line interface for OpenMind."""
+
+import argparse
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import uvicorn
+
+from openmind.config import get_settings
+from openmind.criteria import list_criteria
+from openmind.models import CrawlRequest, SourceType
+from openmind.pipeline import run_discovery_pipeline
+from openmind.presets import evaluate_idea_with_preset
+from openmind.storage.db import Database
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="openmind",
+        description="Crawl pain points, save research data, and validate business ideas.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    crawl_p = sub.add_parser("crawl", help="Crawl sources, save data, and validate ideas")
+    crawl_p.add_argument("query", help="Topic, niche, or pain-point query")
+    crawl_p.add_argument(
+        "--sources",
+        nargs="+",
+        default=["hackernews", "reddit"],
+        choices=[s.value for s in SourceType],
+    )
+    crawl_p.add_argument(
+        "--subreddits",
+        nargs="*",
+        default=["SaaS", "Entrepreneur", "smallbusiness"],
+    )
+    crawl_p.add_argument("--rss-urls", nargs="*", default=[])
+    crawl_p.add_argument("--limit", type=int, default=15)
+    crawl_p.add_argument("--max-ideas", type=int, default=5)
+    crawl_p.add_argument("--preset", default="bootstrapped_micro_saas")
+    crawl_p.add_argument("--export-md", type=Path, default=None)
+
+    runs_p = sub.add_parser("runs", help="List saved discovery runs")
+    runs_p.add_argument("--limit", type=int, default=20)
+
+    sub.add_parser("criteria", help="Print all analytical criteria definitions")
+    sub.add_parser("presets", help="List built-in and saved selection presets")
+
+    api_p = sub.add_parser("api", help="Start the FastAPI server")
+    api_p.add_argument("--host", default="127.0.0.1")
+    api_p.add_argument("--port", type=int, default=8000)
+
+    ui_p = sub.add_parser("ui", help="Start the Streamlit dashboard")
+    ui_p.add_argument("--port", type=int, default=8501)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    settings = get_settings()
+    db = Database(settings.db_path)
+
+    if args.command == "criteria":
+        for c in list_criteria():
+            print(f"[{c.id}] {c.name} (category={c.category}, weight={c.default_weight:.0%})")
+            print(f"  {c.description}")
+        return 0
+
+    if args.command == "presets":
+        for p in db.list_presets():
+            kind = "built-in" if p.is_builtin else "custom"
+            print(
+                f"[{p.id}] {p.name} ({kind}) — pass>={p.min_selected_score:.0f}, "
+                f"validate>={p.min_validate_score:.0f}"
+            )
+            print(f"  {p.description}")
+        return 0
+
+    if args.command == "runs":
+        for run in db.list_runs(limit=args.limit):
+            print(
+                f"{run.id} | {run.status} | {run.query} | "
+                f"signals={run.signal_count} ideas={run.idea_count} preset={run.preset_id}"
+            )
+        return 0
+
+    if args.command == "crawl":
+        preset = db.get_preset(args.preset)
+        if preset is None:
+            print(f"Unknown preset '{args.preset}'.", file=sys.stderr)
+            return 1
+        req = CrawlRequest(
+            query=args.query,
+            sources=[SourceType(s) for s in args.sources],
+            subreddits=args.subreddits,
+            rss_urls=args.rss_urls,
+            limit_per_source=args.limit,
+            preset_id=args.preset,
+            max_ideas=args.max_ideas,
+        )
+        run = asyncio.run(run_discovery_pipeline(req, db=db, settings=settings))
+        ideas = db.get_ideas(run.id)
+        evaluated = sorted(
+            [(i, evaluate_idea_with_preset(i, preset)) for i in ideas],
+            key=lambda pair: pair[1].weighted_score,
+            reverse=True,
+        )
+        print(
+            f"Run {run.id} completed: {run.signal_count} signals, "
+            f"{run.pain_point_count} pain points, {run.idea_count} ideas."
+        )
+        for idx, (idea, ev) in enumerate(evaluated, start=1):
+            print(
+                f"  {idx}. [{ev.verdict.value.upper()}] {ev.weighted_score:.1f}/100 — {idea.title}"
+            )
+            if ev.failed_thresholds:
+                print(f"     Failed floors: {json.dumps(ev.failed_thresholds)}")
+        if args.export_md:
+            args.export_md.write_text(
+                db.export_run_markdown(run.id, preset_id=args.preset),
+                encoding="utf-8",
+            )
+            print(f"Exported Markdown report to {args.export_md}")
+        return 0
+
+    if args.command == "api":
+        uvicorn.run("openmind.api.main:app", host=args.host, port=args.port, reload=False)
+        return 0
+
+    if args.command == "ui":
+        app_path = Path(__file__).resolve().parent / "ui" / "app.py"
+        return subprocess.call(
+            [sys.executable, "-m", "streamlit", "run", str(app_path), "--server.port", str(args.port)]
+        )
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

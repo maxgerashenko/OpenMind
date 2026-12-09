@@ -1,0 +1,17 @@
+# OpenMind Shared Agent Rules
+
+These rules apply to all collaborators working in the OpenMind repository.
+
+## Environment & Commands
+- Manage Python dependencies and run commands with `uv` (`uv sync --extra dev`, `uv run pytest`, `uv run openmind ...`).
+- Never commit `.env`, API keys, or local SQLite databases (`data/*.db`).
+
+## Data, Criteria & Presets Integrity
+- Always persist crawled raw signals to SQLite (`data/openmind.db`) before running extraction or scoring.
+- Evaluate ideas only against the 8 standardized analytical criteria defined in `src/openmind/criteria.py`.
+- Apply selection thresholds and weights through `SelectionPreset` (`src/openmind/presets.py`)—never modify built-in presets; create custom presets in SQLite instead.
+- Never fabricate crawl engagement numbers, URLs, or LLM results; report failed sources (such as HTTP 403) and heuristic vs. LLM mode transparently.
+
+## Shared Team Workflows (Skills)
+- To generate a standardized Business Ideas Validation Report artifact from crawled or saved data, follow `.agents/skills/business-idea-report/SKILL.md`.
+- To configure a personal daily scheduled crawl and report automation in Antigravity, follow `.agents/skills/setup-daily-idea-automation/SKILL.md`.

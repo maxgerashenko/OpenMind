@@ -1,0 +1,507 @@
+"""SQLite persistence layer for runs, crawled signals, pain points, ideas, and presets."""
+
+from contextlib import contextmanager
+from datetime import datetime
+import json
+from pathlib import Path
+import sqlite3
+from typing import Iterator
+
+from openmind.models import (
+    BusinessIdea,
+    CriterionScore,
+    DiscoveryRun,
+    PainPoint,
+    RawSignal,
+    SelectionPreset,
+    SourceType,
+)
+from openmind.presets import BUILTIN_PRESETS, BUILTIN_PRESETS_BY_ID, evaluate_idea_with_preset
+
+
+class Database:
+    """Thread-safe SQLite store for OpenMind artifacts."""
+
+    def __init__(self, db_path: Path | str) -> None:
+        self.db_path = Path(db_path)
+        if str(self.db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS runs (
+                    id TEXT PRIMARY KEY,
+                    query TEXT NOT NULL,
+                    sources_json TEXT NOT NULL,
+                    preset_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    llm_provider TEXT NOT NULL,
+                    signal_count INTEGER NOT NULL DEFAULT 0,
+                    pain_point_count INTEGER NOT NULL DEFAULT 0,
+                    idea_count INTEGER NOT NULL DEFAULT 0,
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS signals (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    source TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    community TEXT NOT NULL,
+                    engagement_score INTEGER NOT NULL,
+                    comment_count INTEGER NOT NULL,
+                    published_at TEXT,
+                    crawled_at TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    UNIQUE(run_id, source, external_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS pain_points (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    target_persona TEXT NOT NULL,
+                    severity REAL NOT NULL,
+                    frequency_signal TEXT NOT NULL,
+                    existing_workarounds_json TEXT NOT NULL,
+                    evidence_quotes_json TEXT NOT NULL,
+                    signal_ids_json TEXT NOT NULL,
+                    source_urls_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ideas (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    pain_point_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    one_liner TEXT NOT NULL,
+                    problem_statement TEXT NOT NULL,
+                    target_icp TEXT NOT NULL,
+                    solution_concept TEXT NOT NULL,
+                    monetization_model TEXT NOT NULL,
+                    distribution_wedge TEXT NOT NULL,
+                    mvp_scope TEXT NOT NULL,
+                    assumptions_json TEXT NOT NULL,
+                    experiments_json TEXT NOT NULL,
+                    kill_criteria_json TEXT NOT NULL,
+                    tags_json TEXT NOT NULL,
+                    criterion_scores_json TEXT NOT NULL,
+                    source_urls_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS presets (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    target_builder TEXT NOT NULL,
+                    weights_json TEXT NOT NULL,
+                    min_criterion_scores_json TEXT NOT NULL,
+                    min_selected_score REAL NOT NULL,
+                    min_validate_score REAL NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+
+    def save_run(self, run: DiscoveryRun) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO runs (
+                    id, query, sources_json, preset_id, status, llm_provider,
+                    signal_count, pain_point_count, idea_count, error, created_at, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    status = excluded.status,
+                    llm_provider = excluded.llm_provider,
+                    signal_count = excluded.signal_count,
+                    pain_point_count = excluded.pain_point_count,
+                    idea_count = excluded.idea_count,
+                    error = excluded.error,
+                    completed_at = excluded.completed_at
+                """,
+                (
+                    run.id,
+                    run.query,
+                    json.dumps([s.value for s in run.sources]),
+                    run.preset_id,
+                    run.status,
+                    run.llm_provider,
+                    run.signal_count,
+                    run.pain_point_count,
+                    run.idea_count,
+                    run.error,
+                    run.created_at.isoformat(),
+                    run.completed_at.isoformat() if run.completed_at else None,
+                ),
+            )
+
+    def get_run(self, run_id: str) -> DiscoveryRun | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        return self._row_to_run(row) if row else None
+
+    def list_runs(self, limit: int = 50) -> list[DiscoveryRun]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [self._row_to_run(r) for r in rows]
+
+    def save_signals(self, run_id: str, signals: list[RawSignal]) -> int:
+        saved = 0
+        with self._connect() as conn:
+            for sig in signals:
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO signals (
+                        id, run_id, source, external_id, title, body, url, author,
+                        community, engagement_score, comment_count, published_at,
+                        crawled_at, query, metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sig.id,
+                        run_id,
+                        sig.source.value,
+                        sig.external_id,
+                        sig.title,
+                        sig.body,
+                        sig.url,
+                        sig.author,
+                        sig.community,
+                        sig.engagement_score,
+                        sig.comment_count,
+                        sig.published_at.isoformat() if sig.published_at else None,
+                        sig.crawled_at.isoformat(),
+                        sig.query,
+                        json.dumps(sig.metadata),
+                    ),
+                )
+                saved += cur.rowcount
+        return saved
+
+    def get_signals(self, run_id: str) -> list[RawSignal]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM signals WHERE run_id = ? ORDER BY engagement_score DESC",
+                (run_id,),
+            ).fetchall()
+        return [
+            RawSignal(
+                id=r["id"],
+                run_id=r["run_id"],
+                source=SourceType(r["source"]),
+                external_id=r["external_id"],
+                title=r["title"],
+                body=r["body"],
+                url=r["url"],
+                author=r["author"],
+                community=r["community"],
+                engagement_score=r["engagement_score"],
+                comment_count=r["comment_count"],
+                published_at=(
+                    datetime.fromisoformat(r["published_at"])
+                    if r["published_at"]
+                    else None
+                ),
+                crawled_at=datetime.fromisoformat(r["crawled_at"]),
+                query=r["query"],
+                metadata=json.loads(r["metadata_json"]),
+            )
+            for r in rows
+        ]
+
+    def save_pain_points(self, run_id: str, pain_points: list[PainPoint]) -> None:
+        with self._connect() as conn:
+            for pp in pain_points:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO pain_points (
+                        id, run_id, title, summary, target_persona, severity,
+                        frequency_signal, existing_workarounds_json, evidence_quotes_json,
+                        signal_ids_json, source_urls_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        pp.id,
+                        run_id,
+                        pp.title,
+                        pp.summary,
+                        pp.target_persona,
+                        pp.severity,
+                        pp.frequency_signal,
+                        json.dumps(pp.existing_workarounds),
+                        json.dumps(pp.evidence_quotes),
+                        json.dumps(pp.signal_ids),
+                        json.dumps(pp.source_urls),
+                    ),
+                )
+
+    def get_pain_points(self, run_id: str) -> list[PainPoint]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM pain_points WHERE run_id = ? ORDER BY severity DESC",
+                (run_id,),
+            ).fetchall()
+        return [
+            PainPoint(
+                id=r["id"],
+                run_id=r["run_id"],
+                title=r["title"],
+                summary=r["summary"],
+                target_persona=r["target_persona"],
+                severity=r["severity"],
+                frequency_signal=r["frequency_signal"],
+                existing_workarounds=json.loads(r["existing_workarounds_json"]),
+                evidence_quotes=json.loads(r["evidence_quotes_json"]),
+                signal_ids=json.loads(r["signal_ids_json"]),
+                source_urls=json.loads(r["source_urls_json"]),
+            )
+            for r in rows
+        ]
+
+    def save_ideas(self, run_id: str, ideas: list[BusinessIdea]) -> None:
+        with self._connect() as conn:
+            for idea in ideas:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO ideas (
+                        id, run_id, pain_point_id, title, one_liner, problem_statement,
+                        target_icp, solution_concept, monetization_model, distribution_wedge,
+                        mvp_scope, assumptions_json, experiments_json, kill_criteria_json,
+                        tags_json, criterion_scores_json, source_urls_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        idea.id,
+                        run_id,
+                        idea.pain_point_id,
+                        idea.title,
+                        idea.one_liner,
+                        idea.problem_statement,
+                        idea.target_icp,
+                        idea.solution_concept,
+                        idea.monetization_model,
+                        idea.distribution_wedge,
+                        idea.mvp_scope,
+                        json.dumps(idea.assumptions_to_test),
+                        json.dumps(idea.validation_experiments),
+                        json.dumps(idea.kill_criteria),
+                        json.dumps(idea.tags),
+                        json.dumps([cs.model_dump() for cs in idea.criterion_scores]),
+                        json.dumps(idea.source_urls),
+                        idea.created_at.isoformat(),
+                    ),
+                )
+
+    def get_ideas(self, run_id: str | None = None) -> list[BusinessIdea]:
+        with self._connect() as conn:
+            if run_id:
+                rows = conn.execute(
+                    "SELECT * FROM ideas WHERE run_id = ? ORDER BY created_at DESC",
+                    (run_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM ideas ORDER BY created_at DESC"
+                ).fetchall()
+        return [self._row_to_idea(r) for r in rows]
+
+    def get_idea(self, idea_id: str) -> BusinessIdea | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM ideas WHERE id = ?", (idea_id,)).fetchone()
+        return self._row_to_idea(row) if row else None
+
+    def save_preset(self, preset: SelectionPreset) -> SelectionPreset:
+        if preset.id in BUILTIN_PRESETS_BY_ID:
+            raise ValueError(f"Cannot overwrite built-in preset '{preset.id}'.")
+        stored = preset.model_copy(update={"is_builtin": False})
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO presets (
+                    id, name, description, target_builder, weights_json,
+                    min_criterion_scores_json, min_selected_score, min_validate_score, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    description = excluded.description,
+                    target_builder = excluded.target_builder,
+                    weights_json = excluded.weights_json,
+                    min_criterion_scores_json = excluded.min_criterion_scores_json,
+                    min_selected_score = excluded.min_selected_score,
+                    min_validate_score = excluded.min_validate_score
+                """,
+                (
+                    stored.id,
+                    stored.name,
+                    stored.description,
+                    stored.target_builder,
+                    json.dumps(stored.weights),
+                    json.dumps(stored.min_criterion_scores),
+                    stored.min_selected_score,
+                    stored.min_validate_score,
+                    stored.created_at.isoformat(),
+                ),
+            )
+        return stored
+
+    def delete_preset(self, preset_id: str) -> bool:
+        if preset_id in BUILTIN_PRESETS_BY_ID:
+            raise ValueError(f"Cannot delete built-in preset '{preset_id}'.")
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM presets WHERE id = ?", (preset_id,))
+            return cur.rowcount > 0
+
+    def list_presets(self) -> list[SelectionPreset]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM presets ORDER BY created_at DESC").fetchall()
+        custom = [self._row_to_preset(r) for r in rows]
+        return list(BUILTIN_PRESETS) + custom
+
+    def get_preset(self, preset_id: str) -> SelectionPreset | None:
+        if preset_id in BUILTIN_PRESETS_BY_ID:
+            return BUILTIN_PRESETS_BY_ID[preset_id]
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM presets WHERE id = ?", (preset_id,)
+            ).fetchone()
+        return self._row_to_preset(row) if row else None
+
+    def export_run_markdown(self, run_id: str, preset_id: str | None = None) -> str:
+        """Render a complete saved run as a structured Markdown report."""
+        run = self.get_run(run_id)
+        if not run:
+            raise ValueError(f"Run '{run_id}' not found.")
+        preset = self.get_preset(preset_id or run.preset_id) or BUILTIN_PRESETS[0]
+        signals = self.get_signals(run_id)
+        pain_points = self.get_pain_points(run_id)
+        ideas = self.get_ideas(run_id)
+
+        evaluated = [
+            (idea, evaluate_idea_with_preset(idea, preset)) for idea in ideas
+        ]
+        evaluated.sort(key=lambda pair: pair[1].weighted_score, reverse=True)
+
+        lines = [
+            f"# OpenMind Validation Report: {run.query}",
+            "",
+            f"- **Run ID:** `{run.id}`",
+            f"- **Status:** {run.status}",
+            f"- **Selection Preset:** {preset.name} (`{preset.id}`)",
+            f"- **Signals Crawled:** {len(signals)} | **Pain Points:** {len(pain_points)} | **Ideas:** {len(ideas)}",
+            "",
+            "## Ranked Business Ideas",
+            "",
+        ]
+        for idx, (idea, ev) in enumerate(evaluated, start=1):
+            lines.extend(
+                [
+                    f"### {idx}. {idea.title} — {ev.weighted_score:.1f}/100 ({ev.verdict.value.upper()})",
+                    f"*{idea.one_liner}*",
+                    "",
+                    f"- **Target ICP:** {idea.target_icp}",
+                    f"- **Problem:** {idea.problem_statement}",
+                    f"- **Solution:** {idea.solution_concept}",
+                    f"- **Monetization:** {idea.monetization_model}",
+                    f"- **Distribution Wedge:** {idea.distribution_wedge}",
+                    f"- **MVP Scope:** {idea.mvp_scope}",
+                ]
+            )
+            if ev.failed_thresholds:
+                lines.append(f"- **Failed Preset Floors:** {', '.join(ev.failed_thresholds)}")
+            lines.append("- **Criterion Scores:**")
+            for cs in idea.criterion_scores:
+                lines.append(f"  - `{cs.criterion_id}`: {cs.score:.1f}/10 — {cs.rationale}")
+            if idea.validation_experiments:
+                lines.append("- **48-Hour Validation Experiments:**")
+                for exp in idea.validation_experiments:
+                    lines.append(f"  - {exp}")
+            lines.append("")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _row_to_run(row: sqlite3.Row) -> DiscoveryRun:
+        return DiscoveryRun(
+            id=row["id"],
+            query=row["query"],
+            sources=[SourceType(s) for s in json.loads(row["sources_json"])],
+            preset_id=row["preset_id"],
+            status=row["status"],
+            llm_provider=row["llm_provider"],
+            signal_count=row["signal_count"],
+            pain_point_count=row["pain_point_count"],
+            idea_count=row["idea_count"],
+            error=row["error"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            completed_at=(
+                datetime.fromisoformat(row["completed_at"])
+                if row["completed_at"]
+                else None
+            ),
+        )
+
+    @staticmethod
+    def _row_to_idea(row: sqlite3.Row) -> BusinessIdea:
+        return BusinessIdea(
+            id=row["id"],
+            run_id=row["run_id"],
+            pain_point_id=row["pain_point_id"],
+            title=row["title"],
+            one_liner=row["one_liner"],
+            problem_statement=row["problem_statement"],
+            target_icp=row["target_icp"],
+            solution_concept=row["solution_concept"],
+            monetization_model=row["monetization_model"],
+            distribution_wedge=row["distribution_wedge"],
+            mvp_scope=row["mvp_scope"],
+            assumptions_to_test=json.loads(row["assumptions_json"]),
+            validation_experiments=json.loads(row["experiments_json"]),
+            kill_criteria=json.loads(row["kill_criteria_json"]),
+            tags=json.loads(row["tags_json"]),
+            criterion_scores=[
+                CriterionScore(**item)
+                for item in json.loads(row["criterion_scores_json"])
+            ],
+            source_urls=json.loads(row["source_urls_json"]),
+            created_at=datetime.fromisoformat(row["created_at"]),
+        )
+
+    @staticmethod
+    def _row_to_preset(row: sqlite3.Row) -> SelectionPreset:
+        return SelectionPreset(
+            id=row["id"],
+            name=row["name"],
+            description=row["description"],
+            target_builder=row["target_builder"],
+            weights=json.loads(row["weights_json"]),
+            min_criterion_scores=json.loads(row["min_criterion_scores_json"]),
+            min_selected_score=row["min_selected_score"],
+            min_validate_score=row["min_validate_score"],
+            is_builtin=False,
+            created_at=datetime.fromisoformat(row["created_at"]),
+        )

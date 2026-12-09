@@ -1,0 +1,104 @@
+"""Hacker News crawler using the public Algolia HN Search API."""
+
+from datetime import datetime, timezone
+import logging
+
+import httpx
+
+from openmind.discovery.base import BaseCrawler, clean_html_text
+from openmind.models import RawSignal, SourceType
+
+logger = logging.getLogger(__name__)
+
+HN_SEARCH_URL = "https://hn.algolia.com/api/v1/search"
+
+
+class HackerNewsCrawler(BaseCrawler):
+    """Crawls Hacker News stories, Ask HN threads, and pain-point comments."""
+
+    source_type = SourceType.HACKER_NEWS
+
+    async def crawl(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        limit: int = 15,
+        **kwargs: object,
+    ) -> list[RawSignal]:
+        signals: list[RawSignal] = []
+        seen_ids: set[str] = set()
+
+        search_batches = [
+            {"query": query, "tags": "story", "hitsPerPage": limit},
+            {"query": f"{query}", "tags": "ask_hn", "hitsPerPage": max(5, limit // 2)},
+            {
+                "query": f"{query} frustrated OR alternative OR manual OR painful",
+                "tags": "comment",
+                "hitsPerPage": max(5, limit // 2),
+            },
+        ]
+
+        for params in search_batches:
+            if len(signals) >= limit:
+                break
+            try:
+                resp = await client.get(
+                    HN_SEARCH_URL,
+                    params=params,
+                    headers=self._headers(),
+                    timeout=self.timeout,
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+            except Exception as exc:
+                logger.warning("Hacker News crawl failed for %s: %s", params, exc)
+                continue
+
+            for hit in payload.get("hits", []):
+                ext_id = str(hit.get("objectID", ""))
+                if not ext_id or ext_id in seen_ids:
+                    continue
+                seen_ids.add(ext_id)
+
+                is_comment = "comment" in (hit.get("_tags") or [])
+                title = (
+                    hit.get("title")
+                    or hit.get("story_title")
+                    or f"HN discussion on {query}"
+                )
+                raw_body = (
+                    hit.get("comment_text")
+                    if is_comment
+                    else (hit.get("story_text") or "")
+                )
+                body = clean_html_text(raw_body or "")
+                url = (
+                    hit.get("url")
+                    or hit.get("story_url")
+                    or f"https://news.ycombinator.com/item?id={ext_id}"
+                )
+
+                published_at = None
+                if created_i := hit.get("created_at_i"):
+                    published_at = datetime.fromtimestamp(int(created_i), tz=timezone.utc)
+
+                signals.append(
+                    RawSignal(
+                        source=SourceType.HACKER_NEWS,
+                        external_id=ext_id,
+                        title=title.strip(),
+                        body=body[:2000],
+                        url=url,
+                        author=hit.get("author") or "",
+                        community="ask_hn" if "ask_hn" in (hit.get("_tags") or []) else "hackernews",
+                        engagement_score=int(hit.get("points") or 0),
+                        comment_count=int(hit.get("num_comments") or 0),
+                        published_at=published_at,
+                        query=query,
+                        metadata={"is_comment": is_comment},
+                    )
+                )
+                if len(signals) >= limit:
+                    break
+
+        return signals
