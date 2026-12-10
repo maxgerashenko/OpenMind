@@ -54,6 +54,8 @@ class SelectionVerdict(str, Enum):
     SELECTED = "selected"
     VALIDATE_FIRST = "validate_first"
     REJECTED = "rejected"
+    # The board depends on a hypothesis that has no data behind it yet, so no verdict is given.
+    NOT_ASSESSABLE = "not_assessable"
 
 
 class RawSignal(BaseModel):
@@ -126,6 +128,9 @@ class SelectionPreset(BaseModel):
     min_criterion_scores: dict[str, float] = Field(default_factory=dict)
     min_selected_score: float = Field(default=72.0, ge=0.0, le=100.0)
     min_validate_score: float = Field(default=55.0, ge=0.0, le=100.0)
+    # Hypotheses that must be measured from data before this board may give a verdict.
+    # While any of them is in presets.UNMEASURED_CRITERIA every verdict is "not_assessable".
+    requires_measured: list[str] = Field(default_factory=list)
     is_builtin: bool = False
     created_at: datetime = Field(default_factory=utc_now)
 
@@ -145,6 +150,10 @@ class PresetEvaluation(BaseModel):
     weighted_score: float = Field(ge=0.0, le=100.0)
     verdict: SelectionVerdict
     failed_thresholds: list[str] = Field(default_factory=list)
+    # Minimums that could not be checked because the idea has no score for that hypothesis.
+    unscored_minimums: list[str] = Field(default_factory=list)
+    # Unmeasured hypotheses that make the verdict "not_assessable" (empty otherwise).
+    not_assessable: list[str] = Field(default_factory=list)
     breakdown: dict[str, float] = Field(default_factory=dict)
 
 

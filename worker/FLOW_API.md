@@ -63,12 +63,30 @@ hypothesis formula reads them yet (`per_idea: false`).
   computed at crawl time and stored). They only affect heuristic scoring; with an LLM
   configured the rubric is used and input lines do not change scores.
 
-### Scoring rule (same as before)
+### Scoring rule
 
 Weights are normalised to sum to 1. `score = sum(hypothesis score x weight) x 10` (0-100, one
-decimal). A missing hypothesis score counts as 5 for the score and 0 for minimum checks.
-`selected`: score >= `min_selected_score` and no failed minimum. `validate_first`: score >=
-`min_validate_score` and at most one failed minimum. Otherwise `rejected`.
+decimal). A missing hypothesis score counts as 5 for the score. A minimum on a hypothesis with
+no score is not checked: it is listed in `unscored` (`[{ id, min }]`), not in `failed`, and the
+idea cannot be `selected` while any minimum is unscored. (Before 2026-12-10 a missing score
+counted as 0 against a minimum, which failed every idea scored before a hypothesis existed.)
+
+Verdicts, in this order:
+- `not_assessable`: the board lists a hypothesis in `requires_measured` that is still in
+  `unmeasured_criteria` (presets.json; today competition, distribution, build). The score is
+  still returned. Today only Venture-Scale (competition). Every response that carries a verdict
+  also carries `not_assessable: [hypothesis ids]`, and verdict counts carry a `not_assessable`
+  number next to `selected`, `validate_first`, `rejected`.
+- `selected`: score >= `min_selected_score`, no failed minimum and no unscored minimum.
+- `validate_first`: score >= `min_validate_score` and at most one failed minimum.
+- otherwise `rejected`.
+
+Boards carry `requires_measured` and `not_assessable` (the subset that is unmeasured now).
+Custom boards are stored without `requires_measured`, so a custom copy of Venture-Scale gives
+ordinary verdicts.
+
+Not built yet: a minimum on the custom hypothesis "Real user voice" (waits for custom
+hypotheses; see the TODO in `src/openmind/presets.py`).
 
 ## 2. Read endpoints
 

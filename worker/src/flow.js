@@ -12,6 +12,7 @@ const CRITERION = Object.fromEntries(methodology.criteria.map(c => [c.id, c]));
 const HYP = Object.fromEntries(flowDef.hypotheses.map(h => [h.id, h]));
 const INPUT = Object.fromEntries(flowDef.inputs.map(i => [i.id, i]));
 const BUILTIN = Object.fromEntries(methodology.presets.map(p => [p.id, { ...p, is_builtin: true }]));
+const UNMEASURED = presetData.unmeasured_criteria;
 const DEFAULT_BOARD = "bootstrapped_micro_saas";
 const DATASET = flowDef.dataset.id;
 
@@ -37,6 +38,9 @@ export function normalizedWeights(weights) {
 }
 
 // Returns score (0-100), verdict, failed minimums and the per-hypothesis points.
+// `unscored`: minimums on a hypothesis the idea has no score for; they are not failed (the total
+// counts the same gap as a neutral 5) but the idea cannot be selected until it is scored.
+// `not_assessable`: unmeasured hypotheses the board depends on; when any, no verdict is given.
 export function evaluateBoard(scores, board) {
   const w = normalizedWeights(board.weights);
   let sum10 = 0;
@@ -49,15 +53,18 @@ export function evaluateBoard(scores, board) {
     breakdown.push({ id, score: missing ? null : score, weight: round2(weight * 100) / 100, weight_pct: round1(weight * 100), points: round2(score * 10 * weight) });
   }
   const score = round1(Math.min(100, Math.max(0, sum10 * 10)));
-  const failed = [];
+  const failed = [], unscored = [];
   for (const [id, min] of Object.entries(board.min_criterion_scores ?? {})) {
-    const actual = scores[id] ?? 0.0;
-    if (actual < min) failed.push({ id, actual, min: Number(min) });
+    const actual = scores[id];
+    if (actual == null) unscored.push({ id, min: Number(min) });
+    else if (actual < min) failed.push({ id, actual, min: Number(min) });
   }
+  const not_assessable = (board.requires_measured ?? []).filter(id => UNMEASURED.includes(id));
   let verdict = "rejected";
-  if (score >= board.min_selected_score && failed.length === 0) verdict = "selected";
+  if (not_assessable.length) verdict = "not_assessable";
+  else if (score >= board.min_selected_score && failed.length === 0 && unscored.length === 0) verdict = "selected";
   else if (score >= board.min_validate_score && failed.length <= 1) verdict = "validate_first";
-  return { score, verdict, failed, breakdown };
+  return { score, verdict, failed, unscored, not_assessable, breakdown };
 }
 
 // ---------- loading ----------
@@ -87,6 +94,9 @@ function publicBoard(b) {
     weights_pct: Object.fromEntries(CRITERIA.map(c => [c, round1((w[c] ?? 0) * 100)])),
     min_criterion_scores: b.min_criterion_scores ?? {},
     min_selected_score: b.min_selected_score, min_validate_score: b.min_validate_score,
+    // Unmeasured hypotheses this board depends on; non-empty means every verdict is "not_assessable".
+    requires_measured: b.requires_measured ?? [],
+    not_assessable: (b.requires_measured ?? []).filter(id => UNMEASURED.includes(id)),
   };
 }
 
@@ -120,7 +130,7 @@ function rank(ideas, board) {
 }
 
 function verdictCounts(rows) {
-  const c = { selected: 0, validate_first: 0, rejected: 0 };
+  const c = { selected: 0, validate_first: 0, rejected: 0, not_assessable: 0 };
   for (const r of rows) c[r.verdict] += 1;
   return c;
 }
@@ -296,7 +306,7 @@ export async function getIdea(db, ideaId, params) {
   const rationale = Object.fromEntries(idea._criterion_scores.map(s => [s.criterion_id, s]));
   const connections = parse(flow[0]?.connections_json, null);
   return {
-    idea: { ...strip(idea), score: ev.score, verdict: ev.verdict, failed: ev.failed },
+    idea: { ...strip(idea), score: ev.score, verdict: ev.verdict, failed: ev.failed, unscored: ev.unscored, not_assessable: ev.not_assessable },
     board: publicBoard(board),
     breakdown: ev.breakdown.map(b => ({
       ...b, name: CRITERION[b.id].name, formula: HYP[b.id].formula,
@@ -512,7 +522,8 @@ export async function createBoard(db, body) {
   if (body.copy_of != null) {
     const src = boards.find(b => b.id === body.copy_of);
     if (!src) throw new ApiError(404, "board to copy not found");
-    base = { ...base, ...src, name: `${src.name} (copy)` };
+    // A custom copy does not inherit `requires_measured` (the presets table has no column for it).
+    base = { ...base, ...src, name: `${src.name} (copy)`, requires_measured: [] };
   }
   const v = validateBoardFields(body, base);
   if (!v.name) throw new ApiError(400, "name is required");

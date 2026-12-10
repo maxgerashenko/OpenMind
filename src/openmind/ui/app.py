@@ -189,6 +189,7 @@ def _render_ideas_tab(
             SelectionVerdict.SELECTED: "🟢 SELECTED",
             SelectionVerdict.VALIDATE_FIRST: "🟡 VALIDATE FIRST",
             SelectionVerdict.REJECTED: "🔴 REJECTED",
+            SelectionVerdict.NOT_ASSESSABLE: "⚪ NOT ASSESSABLE",
         }[ev.verdict]
         with st.expander(
             f"{badge} | {ev.weighted_score:.1f}/100 — {idea.title}",

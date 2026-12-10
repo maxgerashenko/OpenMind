@@ -89,7 +89,7 @@ test("evaluateBoard matches the existing evaluate port", () => {
     for (const vals of [[9, 8, 9, 7, 8, 9, 8, 7], [4, 5, 4, 5, 5, 5, 5, 5], [6.5, 7, 5.9, 6, 6, 7, 6.4, 6]]) {
       const map = Object.fromEntries(C.map((c, i) => [c, vals[i]]));
       const a = evaluate(map, p), b = evaluateBoard(map, p);
-      assert.deepEqual([b.score, b.verdict, b.failed.length], [a.score, a.verdict, a.failed.length]);
+      assert.deepEqual([b.score, b.verdict, b.failed.length, b.unscored.length, b.not_assessable], [a.score, a.verdict, a.failed.length, a.unscored.length, a.not_assessable]);
       assert.ok(Math.abs(b.breakdown.reduce((s, x) => s + x.points, 0) - b.score) < 0.1);
     }
   }
@@ -204,7 +204,7 @@ test("GET /api/results: ranked ideas, score by crawl run, per-idea breakdown", a
   assert.equal(body.board.id, "bootstrapped_micro_saas");
   assert.deepEqual(body.score_by_run.map(r => [r.run_id, r.ideas, r.best, r.avg]), [["run_1", 1, 60, 60], ["run_2", 2, 83.4, 64.9]]);
   assert.deepEqual(body.ideas.map(i => i.rank), [1, 2, 3]);
-  assert.deepEqual(body.summary, { ideas: 3, selected: 1, validate_first: 1, rejected: 1, top: { idea_id: "idea_hi", title: "Strong idea", score: 83.4 } });
+  assert.deepEqual(body.summary, { ideas: 3, selected: 1, validate_first: 1, rejected: 1, not_assessable: 0, top: { idea_id: "idea_hi", title: "Strong idea", score: 83.4 } });
   const top = body.ideas[0];
   assert.deepEqual(top.tags, ["b2b"]);
   assert.deepEqual(top.breakdown.find(b => b.id === "willingness_to_pay"), { id: "willingness_to_pay", score: 9, weight: 0.2, weight_pct: 20, points: 18 });
@@ -247,4 +247,23 @@ test("GET /api/stats and /api/signals", async () => {
   assert.deepEqual([listing.kind, listing.inputs.revenue.value], ["listing", 2500]);
   assert.equal((await api(env, "GET", "/api/signals?limit=1")).body.signals.length, 1);
   assert.equal((await api(env, "GET", "/api/signals?input=bogus")).status, 400);
+});
+
+test("verdict rules of 2026-12-10: not assessable, unscored minimums", () => {
+  const P = presets.presets;
+  const all = v => Object.fromEntries(C.map(c => [c, v]));
+  // A custom Measured Only board (pain 40, pay 35, demand 25) ignores the other five hypotheses.
+  const measured = { weights: { pain_urgency: 40, willingness_to_pay: 35, market_demand: 25 }, min_criterion_scores: {}, min_selected_score: 70, min_validate_score: 60 };
+  const m = evaluateBoard({ ...all(1), pain_urgency: 8, market_demand: 6, willingness_to_pay: 7 }, measured);
+  assert.deepEqual([m.score, m.verdict], [71.5, "selected"]);
+  // Venture-Scale keeps its competition minimum but gives no verdict while competition is unmeasured.
+  assert.equal(P.venture_scale.min_criterion_scores.competition_moat, 6.5);
+  const v = evaluateBoard(all(9.5), P.venture_scale);
+  assert.deepEqual([v.score, v.verdict, v.not_assessable], [95, "not_assessable", ["competition_moat"]]);
+  assert.equal(evaluate(all(9.5), P.venture_scale).verdict, "not_assessable");
+  // A minimum on a hypothesis with no score is unscored (not failed) and blocks "selected".
+  const board = { weights: { pain_urgency: 1 }, min_criterion_scores: { willingness_to_pay: 6 }, min_selected_score: 70, min_validate_score: 55 };
+  const u = evaluateBoard({ pain_urgency: 9 }, board);
+  assert.deepEqual([u.score, u.verdict, u.failed, u.unscored], [90, "validate_first", [], [{ id: "willingness_to_pay", min: 6 }]]);
+  assert.equal(evaluate({ pain_urgency: 9 }, board).verdict, "validate_first");
 });

@@ -30,15 +30,19 @@ export function evaluate(scoreMap, preset, criteria = presetData.criteria) {
   let sum10 = 0;
   for (const [id, weight] of Object.entries(w)) sum10 += (scoreMap[id] ?? 5.0) * weight;
   const score = Math.round(Math.min(100, Math.max(0, sum10 * 10)) * 10) / 10;
-  const failed = [];
+  // A minimum on a criterion with no score is unscored, not failed (the total counts the gap as 5).
+  const failed = [], unscored = [];
   for (const [id, min] of Object.entries(preset.min_criterion_scores)) {
-    const actual = scoreMap[id] ?? 0.0;
-    if (actual < min) failed.push(`${id}: ${actual.toFixed(1)} < min ${Number(min).toFixed(1)}`);
+    const actual = scoreMap[id];
+    if (actual == null) unscored.push(`${id}: not scored (min ${Number(min).toFixed(1)})`);
+    else if (actual < min) failed.push(`${id}: ${actual.toFixed(1)} < min ${Number(min).toFixed(1)}`);
   }
+  const notAssessable = (preset.requires_measured ?? []).filter(id => presetData.unmeasured_criteria.includes(id));
   let verdict = "rejected";
-  if (score >= preset.min_selected_score && failed.length === 0) verdict = "selected";
+  if (notAssessable.length) verdict = "not_assessable";
+  else if (score >= preset.min_selected_score && failed.length === 0 && unscored.length === 0) verdict = "selected";
   else if (score >= preset.min_validate_score && failed.length <= 1) verdict = "validate_first";
-  return { score, verdict, failed };
+  return { score, verdict, failed, unscored, not_assessable: notAssessable };
 }
 
 const parse = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
