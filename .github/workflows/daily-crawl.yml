@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       query:
-        description: "Crawl query (defaults to repo variable OPENMIND_CRAWL_QUERY)"
+        description: "Crawl query (defaults to the crawl_query stored in the database)"
         required: false
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
       OPENMIND_LLM_PROVIDER: ${{ vars.OPENMIND_LLM_PROVIDER || 'heuristic' }}
       OPENMIND_GEMINI_API_KEY: ${{ secrets.OPENMIND_GEMINI_API_KEY }}
       OPENMIND_OPENAI_API_KEY: ${{ secrets.OPENMIND_OPENAI_API_KEY }}
-      CRAWL_QUERY: ${{ inputs.query || vars.OPENMIND_CRAWL_QUERY || 'small business pain points' }}
+      CRAWL_QUERY: ${{ inputs.query }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync
       - name: Crawl and save to D1
-        run: uv run openmind crawl "$CRAWL_QUERY"
+        run: uv run openmind crawl ${CRAWL_QUERY:+"$CRAWL_QUERY"}
       - name: Export full history to CSV (fails if D1 is unreachable)
         run: uv run openmind export-csv --require-d1
       - name: Commit CSV to main

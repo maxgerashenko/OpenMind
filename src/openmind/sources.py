@@ -13,6 +13,12 @@ SEED_SQL = (
     "VALUES (?, ?, ?, ?, ?, ?, ?)"
 )
 
+SETTINGS_SEED_SQL = "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)"
+
+CRAWL_QUERY_KEY = "crawl_query"
+DEFAULT_CRAWL_QUERY = "small business pain points"
+SETTINGS_SEED_ROWS: list[tuple[str, str]] = [(CRAWL_QUERY_KEY, DEFAULT_CRAWL_QUERY)]
+
 _SEED_AT = "2026-12-10T00:00:00+00:00"
 
 # id must match a SourceType value. `enabled` decides what `openmind crawl` uses by default.
