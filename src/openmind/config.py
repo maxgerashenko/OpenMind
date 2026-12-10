@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     ollama_model: str = "llama3.1"
 
     db_path: Path = Path("data/openmind.db")
+    # Cloudflare D1 (optional). When all three are set, D1 is the primary store and
+    # db_path stays as the local SQLite fallback.
+    d1_account_id: str = ""
+    d1_database_id: str = ""
+    d1_api_token: str = ""
     user_agent: str = "OpenMindBot/0.1 (business idea discovery research)"
     request_timeout: float = 20.0
 

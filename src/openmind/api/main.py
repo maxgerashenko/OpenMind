@@ -54,7 +54,7 @@ class CreatePresetRequest(BaseModel):
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
     """Build and configure the FastAPI app."""
     cfg = settings or get_settings()
-    database = db or Database(cfg.db_path)
+    database = db or Database.from_settings(cfg)
 
     app = FastAPI(
         title="OpenMind API",

@@ -5,7 +5,8 @@ from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
-from typing import Iterator
+import logging
+from typing import Any, Iterator
 
 from openmind.models import (
     BusinessIdea,
@@ -16,20 +17,52 @@ from openmind.models import (
     SelectionPreset,
     SourceType,
 )
+from openmind.storage.d1 import D1Connection, D1Error
 from openmind.presets import BUILTIN_PRESETS, BUILTIN_PRESETS_BY_ID, evaluate_idea_with_preset
 
 
-class Database:
-    """Thread-safe SQLite store for OpenMind artifacts."""
+logger = logging.getLogger(__name__)
 
-    def __init__(self, db_path: Path | str) -> None:
+
+class Database:
+    """Store for OpenMind artifacts: local SQLite by default, Cloudflare D1 when configured."""
+
+    def __init__(
+        self,
+        db_path: Path | str,
+        d1: tuple[str, str, str] | None = None,
+    ) -> None:
+        """`d1` is (account_id, database_id, api_token); omit for local SQLite."""
         self.db_path = Path(db_path)
-        if str(self.db_path) != ":memory:":
+        self._d1 = d1
+        if not d1 and str(self.db_path) != ":memory:":
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
+    @classmethod
+    def from_settings(cls, settings: Any) -> "Database":
+        """Use D1 when fully configured and reachable; otherwise fall back to local SQLite."""
+        creds = (settings.d1_account_id, settings.d1_database_id, settings.d1_api_token)
+        if all(creds):
+            try:
+                return cls(settings.db_path, d1=creds)
+            except D1Error as exc:
+                logger.warning("Cloudflare D1 unavailable (%s); using local SQLite.", exc)
+        return cls(settings.db_path)
+
+    @property
+    def backend(self) -> str:
+        return "d1" if self._d1 else "sqlite"
+
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> Iterator[Any]:
+        if self._d1:
+            conn = D1Connection(*self._d1)
+            try:
+                yield conn
+            finally:
+                conn.close()
+            return
         conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -172,37 +205,42 @@ class Database:
         return [self._row_to_run(r) for r in rows]
 
     def save_signals(self, run_id: str, signals: list[RawSignal]) -> int:
-        saved = 0
+        if not signals:
+            return 0
+        rows = [
+            (
+                sig.id,
+                run_id,
+                sig.source.value,
+                sig.external_id,
+                sig.title,
+                sig.body,
+                sig.url,
+                sig.author,
+                sig.community,
+                sig.engagement_score,
+                sig.comment_count,
+                sig.published_at.isoformat() if sig.published_at else None,
+                sig.crawled_at.isoformat(),
+                sig.query,
+                json.dumps(sig.metadata),
+            )
+            for sig in signals
+        ]
+        sql = """
+            INSERT OR IGNORE INTO signals (
+                id, run_id, source, external_id, title, body, url, author,
+                community, engagement_score, comment_count, published_at,
+                crawled_at, query, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
         with self._connect() as conn:
-            for sig in signals:
-                cur = conn.execute(
-                    """
-                    INSERT OR IGNORE INTO signals (
-                        id, run_id, source, external_id, title, body, url, author,
-                        community, engagement_score, comment_count, published_at,
-                        crawled_at, query, metadata_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        sig.id,
-                        run_id,
-                        sig.source.value,
-                        sig.external_id,
-                        sig.title,
-                        sig.body,
-                        sig.url,
-                        sig.author,
-                        sig.community,
-                        sig.engagement_score,
-                        sig.comment_count,
-                        sig.published_at.isoformat() if sig.published_at else None,
-                        sig.crawled_at.isoformat(),
-                        sig.query,
-                        json.dumps(sig.metadata),
-                    ),
-                )
-                saved += cur.rowcount
-        return saved
+            if self._d1:
+                return conn.executemany(sql, rows)
+            saved = 0
+            for row in rows:
+                saved += conn.execute(sql, row).rowcount
+            return saved
 
     def get_signals(self, run_id: str) -> list[RawSignal]:
         with self._connect() as conn:
@@ -445,7 +483,7 @@ class Database:
         return "\n".join(lines)
 
     @staticmethod
-    def _row_to_run(row: sqlite3.Row) -> DiscoveryRun:
+    def _row_to_run(row: Any) -> DiscoveryRun:
         return DiscoveryRun(
             id=row["id"],
             query=row["query"],
@@ -466,7 +504,7 @@ class Database:
         )
 
     @staticmethod
-    def _row_to_idea(row: sqlite3.Row) -> BusinessIdea:
+    def _row_to_idea(row: Any) -> BusinessIdea:
         return BusinessIdea(
             id=row["id"],
             run_id=row["run_id"],
@@ -492,7 +530,7 @@ class Database:
         )
 
     @staticmethod
-    def _row_to_preset(row: sqlite3.Row) -> SelectionPreset:
+    def _row_to_preset(row: Any) -> SelectionPreset:
         return SelectionPreset(
             id=row["id"],
             name=row["name"],
