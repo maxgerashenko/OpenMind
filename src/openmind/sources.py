@@ -26,7 +26,7 @@ _SEED_AT = "2026-12-10T00:00:00+00:00"
 SEED_ROWS: list[tuple[Any, ...]] = [
     ("hackernews", "Hacker News", "Search of Hacker News stories and Ask/Show HN posts (Algolia API).",
      "https://news.ycombinator.com", 1, "{}", _SEED_AT),
-    ("reddit", "Reddit", "Public JSON search across the configured subreddits.",
+    ("reddit", "Reddit", "Reddit official API (OAuth, read-only) search across the configured subreddits.",
      "https://www.reddit.com", 1,
      json.dumps({"subreddits": ["SaaS", "Entrepreneur", "smallbusiness"]}), _SEED_AT),
     ("web", "DuckDuckGo", "DuckDuckGo HTML search for complaints, pain points and alternatives.",
