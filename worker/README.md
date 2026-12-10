@@ -27,3 +27,15 @@ Set them in Cloudflare dashboard, Workers, openmind-api, Settings, Variables and
 ## Canvas flow API
 
 `GET /api/flow`, `/api/boards`, `/api/results`, `/api/stats`, `/api/signals`, `/api/ideas/:id` and the writes `POST|DELETE /api/connections`, `POST /api/boards`, `PATCH|DELETE /api/boards/:id` serve the Canvas view (Sources -> Raw signals -> Inputs -> Hypotheses -> Boards). Same lock as everything else: a Google ID token from an allowed email. The contract and the data model are in [FLOW_API.md](FLOW_API.md). The tables come from `migrations/0002_flow_canvas.sql` (generated, additive, safe to re-run); `Database` also creates them on start.
+
+## Run crawl (button in the app)
+
+`POST /api/crawl` (editors only, Pages origin only) starts the `daily-crawl.yml` workflow on `main` via
+GitHub `workflow_dispatch`, with an optional `{"query": "..."}` (max 300 characters, this run only).
+`GET /api/crawl/status` returns the latest workflow run as `running`, `finished` or `failed`.
+One run at a time: a second start is refused (409) while a run is queued or in progress, and for 60 s
+after a start (429, rate limit). Code: `src/crawl.js`.
+
+Setup: a Worker secret `GITHUB_TOKEN` = fine-grained personal access token for this one repository with
+only **Actions: Read and write** (and the default read-only Metadata). Optional var `GITHUB_REPO`
+(default `maxgerashenko/OpenMind`). Without the secret the button is disabled and says it is not set up.

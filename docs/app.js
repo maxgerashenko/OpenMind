@@ -94,6 +94,48 @@ async function write(fn, okMsg) {
   catch (e) { await reload(); toast(e.message); return null; }
 }
 
+/* ---------- Run crawl: starts the crawl workflow through the Worker; status comes from GitHub ---------- */
+const crawl = { info: null, error: "", open: false, query: "", busy: false, timer: null };
+const CRAWL_LABEL = { running: "Crawl running…", finished: "Last crawl finished", failed: "Last crawl failed" };
+async function loadCrawl() {
+  try { crawl.info = await api("GET", "/api/crawl/status"); crawl.error = ""; }
+  catch (e) { crawl.error = e.message; }
+  clearTimeout(crawl.timer);
+  if (crawl.info?.run?.state === "running" && canEdit()) crawl.timer = setTimeout(loadCrawl, 20000);
+  render();
+}
+async function startCrawl() {
+  crawl.busy = true; render();
+  try {
+    await api("POST", "/api/crawl", crawl.query.trim() ? { query: crawl.query.trim() } : {});
+    crawl.open = false; crawl.query = "";
+    crawl.info = { configured: true, run: { state: "running", event: "workflow_dispatch" } };
+    toast("Crawl started. It usually takes a few minutes; the status updates here.");
+    clearTimeout(crawl.timer); crawl.timer = setTimeout(loadCrawl, 8000);
+  } catch (e) { toast(e.message); }
+  crawl.busy = false; render();
+}
+function CrawlControl() {
+  const run = crawl.info?.run, running = run?.state === "running", off = crawl.info && !crawl.info.configured;
+  const status = off ? "Run crawl is not set up yet" : crawl.error ? "Status unavailable" : run ? (CRAWL_LABEL[run.state] + (run.state !== "running" && run.updated_at ? " · " + fmtDateTime(run.updated_at) : "")) : null;
+  return h("span", { class: "crawlc" },
+    status ? (run?.url ? h("a", { class: "cstat " + (run.state || ""), href: run.url, target: "_blank", rel: "noopener noreferrer", title: "Open the run on GitHub" }, status) : h("span", { class: "cstat " + (run?.state || "") }, status)) : null,
+    h("button", { class: "btn sm", disabled: running || off || crawl.busy, title: off ? "The GitHub token has not been added to the Worker yet" : running ? "A crawl is already running" : "Start a crawl now", onclick: () => { crawl.open = true; render(); } }, running ? "Running…" : "Run crawl"));
+}
+function CrawlDialog() {
+  if (!crawl.open) return null;
+  const close = () => { crawl.open = false; render(); };
+  const q = flow.constants.find(c => c.id === "crawl_query")?.value;
+  return h("div", { class: "overlay", onclick: e => { if (e.target === e.currentTarget) close(); } },
+    h("div", { class: "dlg", role: "dialog", "aria-label": "Run crawl" },
+      h("h3", {}, "Run a crawl now"),
+      h("p", { class: "sub" }, "Collects new signals from the active sources, scores them and saves a new run. Only one crawl can run at a time."),
+      h("label", { class: "dlgl" }, "Search query (optional)",
+        h("input", { type: "text", maxlength: 300, value: crawl.query, placeholder: q ? "Default: " + q : "Use the saved default query", oninput: e => { crawl.query = e.target.value; } })),
+      h("p", { class: "fine" }, "Leave it empty to use the saved query. A query typed here applies to this run only."),
+      h("div", { class: "dlga" }, h("button", { class: "btn ghost", onclick: close }, "Cancel"), h("button", { class: "btn", disabled: crawl.busy, onclick: startCrawl }, crawl.busy ? "Starting…" : "Start crawl"))));
+}
+
 /* ---------- scoring (same rule as the Worker; used for unsaved board changes) ---------- */
 const criteria = () => flow.hypotheses.map(x => x.id);
 function normalized(weights) {
@@ -334,7 +376,7 @@ function Canvas() {
 function Consts() {
   return h("div", { class: "consts", "aria-label": "Constants" }, h("span", { class: "cl" }, "Constants"),
     flow.constants.map(c => h("button", { class: "const" + (state.sel?.type === "const" && state.sel.id === c.id ? " on" : ""), onclick: () => select("const", c.id) }, h("span", {}, c.label), h("b", {}, c.value ?? "not set"))),
-    h("span", { class: "grow" }), h("button", { class: "btn ghost sm", onclick: () => { state.pos = {}; savePos(); render(); } }, "Tidy layout"));
+    h("span", { class: "grow" }), CrawlControl(), h("button", { class: "btn ghost sm", onclick: () => { state.pos = {}; savePos(); render(); } }, "Tidy layout"));
 }
 // Says plainly when the numbers on the canvas are still empty and why.
 function FlowNotice() {
@@ -689,6 +731,7 @@ function render() {
   state.lastSel = JSON.stringify(state.sel);
   if (state.scrollSel) $(".node.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   state.scrollSel = false;
+  const dlg = CrawlDialog(); if (dlg) root.append(dlg);
   if (state.toast) root.append(h("div", { class: "toast", role: "status" }, state.toast));
 }
 addEventListener("keydown", e => {
@@ -703,6 +746,7 @@ addEventListener("keydown", e => {
 
 /* ---------- Google sign-in: nothing is shown until an allowed account signs in ---------- */
 function signOut() {
+  clearTimeout(crawl.timer); crawl.info = null; crawl.open = false;
   idToken = ""; state.auth = "out"; state.email = ""; flow = null; cache.clear(); state.drafts = {};
   sessionStorage.removeItem("om_id_token");
   if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
@@ -720,6 +764,7 @@ async function refreshAuth() {
   if (!ok) { idToken = ""; sessionStorage.removeItem("om_id_token"); state.auth = "out"; return render(); }
   state.auth = "in"; state.denied = false; render();
   await loadFlow(); render();
+  loadCrawl();
 }
 function initAuth() {
   if (!CLIENT_ID || !API_URL) return render();
