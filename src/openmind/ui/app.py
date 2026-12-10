@@ -17,7 +17,7 @@ from openmind.storage.db import Database
 
 def _get_db() -> Database:
     settings = get_settings()
-    return Database(settings.db_path)
+    return Database.from_settings(settings)
 
 
 def main() -> None:
@@ -33,7 +33,7 @@ def main() -> None:
 
     st.title("OpenMind — Business Idea Discovery & Validation")
     st.caption(
-        f"LLM Mode: `{settings.llm_provider}` | Storage: `{settings.db_path}`"
+        f"LLM Mode: `{settings.llm_provider}` | Storage: `{'Cloudflare D1' if db.backend == 'd1' else settings.db_path}`"
     )
 
     with st.sidebar:

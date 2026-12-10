@@ -13,7 +13,7 @@ These rules apply to all collaborators working in the OpenMind repository.
 - Once verified, push the branch, open a Pull Request to `main`, and merge the PR into `main` (deleting the merged branch afterwards).
 
 ## Data, Criteria & Presets Integrity
-- Always persist crawled raw signals to SQLite (`data/openmind.db`) before running extraction or scoring.
+- Always persist crawled raw signals to the configured store (Cloudflare D1 when `OPENMIND_D1_*` is set, else local SQLite `data/openmind.db`) before running extraction or scoring.
 - Evaluate ideas only against the 8 standardized analytical criteria defined in `src/openmind/criteria.py`.
 - Apply selection thresholds and weights through `SelectionPreset` (`src/openmind/presets.py`)—never modify built-in presets; create custom presets in SQLite instead.
 - Never fabricate crawl engagement numbers, URLs, or LLM results; report failed sources (such as HTTP 403) and heuristic vs. LLM mode transparently.

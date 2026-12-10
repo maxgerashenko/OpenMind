@@ -56,6 +56,7 @@ uv run openmind api
 ### Sharing Idea Data & Presets
 
 - **Local-only by default:** Each collaborator has their own local SQLite database at `data/openmind.db`. You can share results by exporting Markdown validation briefs, JSON, or CSV from the UI or CLI.
+- **Cloudflare D1 (shared, persistent):** Set `OPENMIND_D1_ACCOUNT_ID`, `OPENMIND_D1_DATABASE_ID` and `OPENMIND_D1_API_TOKEN` (token needs *D1 Edit*) and every run, raw signal, pain point, idea and custom preset is stored in D1 instead of the local file, so scheduled cloud crawls keep history. If those are unset, or D1 is unreachable at startup, OpenMind falls back to local SQLite at `OPENMIND_DB_PATH`. The schema is created automatically on first use.
 - **Shared workspace:** To collaborate on the same live runs, crawled signals, and custom selection presets, host the Streamlit/FastAPI app on a shared server (or over Tailscale) or swap the SQLite backend in `src/openmind/storage/db.py` for a shared Postgres database.
 
 ### Collaborating in Antigravity
