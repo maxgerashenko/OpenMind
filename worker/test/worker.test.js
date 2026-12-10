@@ -33,3 +33,11 @@ test("loadSources joins sources with per-source signal counts", async () => {
   assert.equal(out.query, "pain");
   assert.deepEqual(out.sources.map(s => [s.id, s.enabled, s.signals]), [["hackernews", true, 7], ["web", false, 0]]);
 });
+
+test("/api/methodology serves the bundled criteria and presets", async () => {
+  const resp = await worker.fetch(new Request("https://w/api/methodology"), { ALLOWED_ORIGIN: "x" });
+  assert.equal(resp.status, 200);
+  const body = await resp.json();
+  assert.equal(body.criteria.length, 8);
+  assert.ok(body.presets.length >= 1 && body.scoring.length > 0);
+});

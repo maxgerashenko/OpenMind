@@ -11,16 +11,17 @@
   <h1>OpenMind</h1>
   <p id="meta">Loading data…</p>
 </header>
+<nav class="tabs" role="tablist">
+  <a href="#sources" role="tab" data-tab="sources">Sources</a>
+  <a href="#hypotheses" role="tab" data-tab="hypotheses">Hypotheses</a>
+  <a href="#ideas" role="tab" data-tab="ideas">Ideas</a>
+</nav>
 <main>
+  <div id="tab-ideas" class="tab" role="tabpanel">
   <section>
     <h2>Score history</h2>
     <p class="hint">Best and average idea score per crawl run, oldest to newest.</p>
     <div id="chart"></div>
-  </section>
-  <section>
-    <h2>Sources</h2>
-    <p class="hint" id="sources-meta">Where the crawler looks for pain points.</p>
-    <div id="sources"></div>
   </section>
   <section>
     <h2>Ranked ideas</h2>
@@ -40,6 +41,26 @@
     </div>
     <div id="ideas"></div>
   </section>
+  </div>
+  <div id="tab-sources" class="tab" role="tabpanel" hidden>
+  <section>
+    <h2>Sources</h2>
+    <p class="hint" id="sources-meta">Where the crawler looks for pain points.</p>
+    <div id="sources"></div>
+  </section>
+  </div>
+  <div id="tab-hypotheses" class="tab" role="tabpanel" hidden>
+  <section>
+    <h2>How ideas are scored</h2>
+    <p class="hint" id="method-meta">The criteria and techniques used to score every idea.</p>
+    <div id="method-scoring"></div>
+    <h2>The 8 criteria</h2>
+    <div id="method-criteria"></div>
+    <h2>Scoring presets</h2>
+    <p class="hint">A preset sets each criterion's weight, minimum scores, and the thresholds for each verdict.</p>
+    <div id="method-presets"></div>
+  </section>
+  </div>
 </main>
 <footer>Live data from a read-only API, with <a href="data/ideas.csv">data/ideas.csv</a> as fallback.</footer>
 <script src="config.js"></script>
