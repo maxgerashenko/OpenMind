@@ -52,10 +52,12 @@ def test_sources_table_seeded_and_exported(tmp_path):
     Database(tmp_path / "s.db")  # re-init must be idempotent
     assert {s.id for s in db.list_sources()} == {"hackernews", "reddit", "web", "rss"}
     assert [s.id for s in db.list_sources(enabled_only=True)] == ["hackernews", "reddit"]
-    _seed(db, "r1", "my query")
+    _seed(db, "r1", "my query")  # latest run's query no longer drives the payload
     db.save_signals("r1", [RawSignal(source=SourceType.HACKER_NEWS, external_id="1", title="t", url="https://x")])
     payload = sources_payload(db)
-    assert payload["query"] == "my query"
+    assert payload["query"] == "small business pain points"
+    db.set_setting("crawl_query", "invoice pain")
+    assert sources_payload(db)["query"] == "invoice pain"
     hn = next(s for s in payload["sources"] if s["id"] == "hackernews")
     assert hn["signals"] == 1 and hn["enabled"] is True
 
@@ -73,3 +75,28 @@ def test_crawl_uses_enabled_sources_from_table(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "run_discovery_pipeline", fake_pipeline)
     assert main(["crawl", "some query"]) == 0
     assert seen["sources"] == ["hackernews", "reddit"]
+
+
+def test_settings_seeded_idempotent_and_not_overwritten(tmp_path):
+    db = Database(tmp_path / "q.db")
+    assert db.get_crawl_query() == "small business pain points"
+    db.set_setting("crawl_query", "edited")
+    Database(tmp_path / "q.db")  # re-init must not overwrite an edited value
+    assert db.get_crawl_query() == "edited"
+
+
+def test_crawl_query_default_and_override(tmp_path, monkeypatch):
+    import openmind.cli as cli
+
+    monkeypatch.setenv("OPENMIND_DB_PATH", str(tmp_path / "d.db"))
+    Database(tmp_path / "d.db").set_setting("crawl_query", "stored query")
+    seen = []
+
+    async def fake_pipeline(req, db, settings=None, **kw):
+        seen.append(req.query)
+        return DiscoveryRun(query=req.query, sources=req.sources, preset_id=req.preset_id)
+
+    monkeypatch.setattr(cli, "run_discovery_pipeline", fake_pipeline)
+    assert main(["crawl"]) == 0
+    assert main(["crawl", "explicit"]) == 0
+    assert seen == ["stored query", "explicit"]

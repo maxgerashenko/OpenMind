@@ -85,10 +85,10 @@ def export_history_csv(db: Database) -> tuple[str, int]:
 
 
 def sources_payload(db: Database) -> dict:
-    """Sources table plus per-source signal counts and the latest crawl query (public info only)."""
+    """Sources table plus per-source signal counts and the stored crawl query (public info only)."""
     stats = db.source_stats()
     return {
-        "query": db.latest_query(),
+        "query": db.get_crawl_query(),
         "sources": [
             {
                 "id": s.id,

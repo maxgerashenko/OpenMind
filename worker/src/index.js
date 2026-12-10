@@ -89,14 +89,14 @@ async function loadHistory(db) {
 }
 
 export async function loadSources(db) {
-  const [sources, stats, latest] = await Promise.all([
+  const [sources, stats, setting] = await Promise.all([
     db.prepare("SELECT id, name, description, url, enabled FROM sources ORDER BY created_at, id").all(),
     db.prepare("SELECT source, COUNT(*) AS n, MAX(crawled_at) AS last FROM signals GROUP BY source").all(),
-    db.prepare("SELECT query FROM runs ORDER BY created_at DESC LIMIT 1").all(),
+    db.prepare("SELECT value FROM settings WHERE key = 'crawl_query'").all(),
   ]);
   const byId = new Map(stats.results.map(r => [r.source, r]));
   return {
-    query: latest.results[0]?.query ?? null,
+    query: setting.results[0]?.value ?? null,
     sources: sources.results.map(s => ({
       id: s.id, name: s.name, description: s.description, url: s.url,
       enabled: !!s.enabled,
