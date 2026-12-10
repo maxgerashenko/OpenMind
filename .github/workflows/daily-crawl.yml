@@ -1,11 +1,7 @@
 name: Daily crawl and publish
 
-# Crawls, stores results in Cloudflare D1 (history = old + new), exports the full
-# history to docs/data/ideas.csv, commits it to main, then deploys GitHub Pages.
-#
-# NOTE: this bot commit straight to main is an intentional exception to the
-# "never commit directly to main" rule in AGENTS.md. It only ever touches
-# docs/data/ideas.csv and docs/data/sources.json (generated data, no secrets).
+# Crawls and stores results in Cloudflare D1 (history = old + new). Data is no longer exported
+# or committed: the site reads it from the Worker after Google sign-in.
 
 on:
   schedule:
@@ -45,7 +41,7 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
-  crawl-export:
+  crawl:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -65,23 +61,3 @@ jobs:
       - run: uv sync
       - name: Crawl and save to D1
         run: uv run openmind crawl ${CRAWL_QUERY:+"$CRAWL_QUERY"}
-      - name: Export full history to CSV (fails if D1 is unreachable)
-        run: uv run openmind export-csv --require-d1
-      - name: Commit CSV to main
-        run: |
-          git config user.name "openmind-bot"
-          git config user.email "openmind-bot@users.noreply.github.com"
-          git add docs/data/ideas.csv docs/data/sources.json
-          if git diff --cached --quiet; then echo "No data change."; exit 0; fi
-          git commit -m "chore(data): daily crawl export $(date -u +%F)"
-          git pull --rebase origin main
-          git push origin HEAD:main
-
-  deploy:
-    needs: crawl-export
-    if: needs.crawl-export.result == 'success'
-    uses: ./.github/workflows/pages.yml
-    permissions:
-      contents: read
-      pages: write
-      id-token: write

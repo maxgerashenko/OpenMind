@@ -1,5 +1,5 @@
 // JSON API over the OpenMind D1 database.
-// Reads are public. The only writes are to the `sources` table, and only for a Google
+// Everything except /api/health needs a Google sign-in from an allowed email. The only writes are to the `sources` table, and only for a Google
 // signed-in user on the ALLOWED_EMAILS secret (see auth.js). All SQL is parameterized and
 // CORS is limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
 import presetData from "./presets.json" with { type: "json" };
@@ -206,23 +206,25 @@ export default {
     }
 
     try {
+      if (pathname === "/api/health") return json({ ok: true });
+      if (pathname !== "/api/me" && !(await authorize(request, env, fetchImpl)))
+        return json({ error: "sign in with an allowed Google account" }, pathname.startsWith("/api/") ? 401 : 404);
       if (pathname === "/api/me") {
         const email = await authorize(request, env, fetchImpl);
         return json({ can_edit: !!email, email }, 200, { "Cache-Control": "no-store" });
       }
-      if (pathname === "/api/health") return json({ ok: true });
       if (pathname === "/api/methodology") {
-        return json(methodology, 200, { "Cache-Control": "public, max-age=300" });
+        return json(methodology, 200, { "Cache-Control": "private, no-store" });
       }
       if (pathname === "/api/sources") {
         return json({ ...(await loadSources(env.DB)), generated_at: new Date().toISOString() }, 200, {
-          "Cache-Control": "public, max-age=60",
+          "Cache-Control": "private, no-store",
         });
       }
       if (pathname === "/api/ideas") {
         const ideas = await loadHistory(env.DB);
         return json({ ideas, generated_at: new Date().toISOString() }, 200, {
-          "Cache-Control": "public, max-age=60",
+          "Cache-Control": "private, no-store",
         });
       }
     } catch (e) {
