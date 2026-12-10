@@ -143,6 +143,11 @@ async function loadSources() {
 const CLIENT_ID = window.OPENMIND_GOOGLE_CLIENT_ID || "";
 let idToken = sessionStorage.getItem("om_id_token") || "";
 let canEdit = false;
+// Cosmetic gate: with sign-in configured, the page stays hidden until an allowed account signs in.
+// The data files are still public, so this hides the UI only.
+const GATED = !!(CLIENT_ID && API_URL);
+const applyGate = () => document.body.classList.toggle("locked", GATED && !canEdit);
+applyGate();
 
 async function api(method, path, body) {
   const resp = await fetch(API_URL + path, {
@@ -157,7 +162,7 @@ async function api(method, path, body) {
 }
 
 function signOut() {
-  idToken = ""; canEdit = false;
+  idToken = ""; canEdit = false; applyGate();
   sessionStorage.removeItem("om_id_token");
   if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
   renderAuth(); renderSources();
@@ -172,7 +177,7 @@ async function refreshAuth() {
       if (!canEdit) { idToken = ""; sessionStorage.removeItem("om_id_token"); }
     } catch { /* offline: stay read-only */ }
   }
-  renderAuth(); renderSources();
+  applyGate(); renderAuth(); renderSources();
 }
 
 function renderAuth() {
