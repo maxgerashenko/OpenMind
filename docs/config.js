@@ -1,2 +1,2 @@
-// Public URL of the deployed Worker, e.g. "https://openmind-api.<subdomain>.workers.dev". Empty = CSV only.
-window.OPENMIND_API_URL = "";
+// Public URL of the deployed Worker (also maintained by deploy-worker.yml). Empty = CSV only.
+window.OPENMIND_API_URL = "https://openmind-api.m-gerashchenko.workers.dev";
