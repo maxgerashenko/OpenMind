@@ -16,6 +16,10 @@ UNMEASURED_CRITERIA: frozenset[str] = frozenset(
     {"competition_moat", "distribution_access", "build_feasibility"}
 )
 
+# The "Measured Only" board and the recalibrated copies of Bootstrapped, Quick Cashflow and
+# Balanced (validate bar 62; Quick Cashflow without its build and speed minimums) are CUSTOM
+# boards in the `presets` table, not built-ins: built-in boards stay as they are.
+
 # TODO(custom hypotheses): once custom hypotheses exist, add a minimum on "Real user voice" to the
 # boards so posts where a seller promotes their own product cannot be selected. Boards can only
 # reference the 8 built-in criteria today, so the minimum cannot be expressed yet. Ideas scored
@@ -47,7 +51,7 @@ BUILTIN_PRESETS: list[SelectionPreset] = [
             "build_feasibility": 6.0,
         },
         min_selected_score=70.0,
-        min_validate_score=62.0,
+        min_validate_score=55.0,
         is_builtin=True,
     ),
     SelectionPreset(
@@ -95,14 +99,13 @@ BUILTIN_PRESETS: list[SelectionPreset] = [
             "time_to_revenue": 0.14,
             "retention_potential": 0.04,
         },
-        # Minimums on build feasibility (7.0) and time to revenue (6.5) were dropped on
-        # 2026-12-10: neither is measured yet, so they passed every idea. Restore them once
-        # those hypotheses read real data.
         min_criterion_scores={
+            "build_feasibility": 7.0,
+            "time_to_revenue": 6.5,
             "distribution_access": 6.0,
         },
         min_selected_score=70.0,
-        min_validate_score=62.0,
+        min_validate_score=55.0,
         is_builtin=True,
     ),
     SelectionPreset(
@@ -136,30 +139,6 @@ BUILTIN_PRESETS: list[SelectionPreset] = [
         is_builtin=True,
     ),
     SelectionPreset(
-        id="measured_only",
-        name="Measured Only",
-        description=(
-            "Uses only the three hypotheses that respond to crawled data today: pain, "
-            "willingness to pay and demand. Nothing rests on the hypotheses that are "
-            "constants, so this is the honest view until the others are measured."
-        ),
-        target_builder="Anyone reading today's data at face value",
-        weights={
-            "pain_urgency": 0.40,
-            "market_demand": 0.25,
-            "willingness_to_pay": 0.35,
-            "competition_moat": 0.0,
-            "distribution_access": 0.0,
-            "build_feasibility": 0.0,
-            "time_to_revenue": 0.0,
-            "retention_potential": 0.0,
-        },
-        min_criterion_scores={},
-        min_selected_score=70.0,
-        min_validate_score=60.0,
-        is_builtin=True,
-    ),
-    SelectionPreset(
         id="balanced_default",
         name="Balanced Analytical Default",
         description=(
@@ -173,7 +152,7 @@ BUILTIN_PRESETS: list[SelectionPreset] = [
             "willingness_to_pay": 5.5,
         },
         min_selected_score=70.0,
-        min_validate_score=62.0,
+        min_validate_score=55.0,
         is_builtin=True,
     ),
 ]

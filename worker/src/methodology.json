@@ -227,7 +227,7 @@
         "willingness_to_pay": 6.0
       },
       "min_selected_score": 70.0,
-      "min_validate_score": 62.0,
+      "min_validate_score": 55.0,
       "name": "Bootstrapped Micro-SaaS",
       "requires_measured": [],
       "target_builder": "Solo founder / indie hacker",
@@ -270,10 +270,12 @@
       "description": "Filters ruthlessly for ideas that can be built in days, pre-sold directly in accessible communities, and generate immediate cashflow.",
       "id": "quick_cashflow",
       "min_criterion_scores": {
-        "distribution_access": 6.0
+        "build_feasibility": 7.0,
+        "distribution_access": 6.0,
+        "time_to_revenue": 6.5
       },
       "min_selected_score": 70.0,
-      "min_validate_score": 62.0,
+      "min_validate_score": 55.0,
       "name": "48-Hour MVP / Quick Cashflow",
       "requires_measured": [],
       "target_builder": "Rapid experimenter / productized builder",
@@ -315,26 +317,6 @@
       }
     },
     {
-      "description": "Uses only the three hypotheses that respond to crawled data today: pain, willingness to pay and demand. Nothing rests on the hypotheses that are constants, so this is the honest view until the others are measured.",
-      "id": "measured_only",
-      "min_criterion_scores": {},
-      "min_selected_score": 70.0,
-      "min_validate_score": 60.0,
-      "name": "Measured Only",
-      "requires_measured": [],
-      "target_builder": "Anyone reading today's data at face value",
-      "weights": {
-        "build_feasibility": 0.0,
-        "competition_moat": 0.0,
-        "distribution_access": 0.0,
-        "market_demand": 0.25,
-        "pain_urgency": 0.4,
-        "retention_potential": 0.0,
-        "time_to_revenue": 0.0,
-        "willingness_to_pay": 0.35
-      }
-    },
-    {
       "description": "Uses the baseline analytical criteria weights evenly across market, economics, defensibility, and execution.",
       "id": "balanced_default",
       "min_criterion_scores": {
@@ -342,7 +324,7 @@
         "willingness_to_pay": 5.5
       },
       "min_selected_score": 70.0,
-      "min_validate_score": 62.0,
+      "min_validate_score": 55.0,
       "name": "Balanced Analytical Default",
       "requires_measured": [],
       "target_builder": "Generalist product team",

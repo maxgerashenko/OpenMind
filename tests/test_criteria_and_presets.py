@@ -9,7 +9,6 @@ from openmind.models import (
 )
 from openmind.presets import (
     BUILTIN_PRESETS_BY_ID,
-    UNMEASURED_CRITERIA,
     evaluate_idea_with_preset,
     normalize_weights,
 )
@@ -119,40 +118,6 @@ def _idea_with_scores(scores: dict[str, float]) -> BusinessIdea:
         CriterionScore(criterion_id=cid, score=val, rationale="test") for cid, val in scores.items()
     ]
     return idea
-
-
-def test_measured_only_board_ignores_unmeasured_hypotheses():
-    preset = BUILTIN_PRESETS_BY_ID["measured_only"]
-    assert normalize_weights(preset.weights) == {
-        "pain_urgency": 0.40,
-        "market_demand": 0.25,
-        "willingness_to_pay": 0.35,
-    }
-    assert not set(normalize_weights(preset.weights)) & UNMEASURED_CRITERIA
-    base = {"pain_urgency": 8.0, "market_demand": 6.0, "willingness_to_pay": 7.0}
-    low = evaluate_idea_with_preset(_idea_with_scores({**base, "competition_moat": 1.0, "build_feasibility": 1.0}), preset)
-    high = evaluate_idea_with_preset(_idea_with_scores({**base, "competition_moat": 10.0, "build_feasibility": 10.0}), preset)
-    assert low.weighted_score == high.weighted_score == 71.5
-    assert low.verdict == SelectionVerdict.SELECTED
-
-
-def test_validate_bars_sit_above_the_heuristic_floor():
-    # Lowest score the heuristic can give each hypothesis (2026-12-10 audit).
-    floor = {
-        "pain_urgency": 5.0, "market_demand": 5.2, "willingness_to_pay": 4.8,
-        "competition_moat": 5.8, "distribution_access": 6.0, "build_feasibility": 6.8,
-        "time_to_revenue": 6.6, "retention_potential": 6.4,
-    }
-    for pid in ("bootstrapped_micro_saas", "quick_cashflow", "balanced_default"):
-        preset = BUILTIN_PRESETS_BY_ID[pid]
-        assert preset.min_validate_score == 62.0
-        ev = evaluate_idea_with_preset(_idea_with_scores(floor), preset)
-        assert ev.weighted_score < preset.min_validate_score
-        assert ev.verdict == SelectionVerdict.REJECTED
-
-
-def test_quick_cashflow_has_no_minimum_on_unmeasured_build_and_speed():
-    assert BUILTIN_PRESETS_BY_ID["quick_cashflow"].min_criterion_scores == {"distribution_access": 6.0}
 
 
 def test_venture_scale_is_not_assessable_while_competition_is_unmeasured(monkeypatch):

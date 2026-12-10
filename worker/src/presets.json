@@ -37,7 +37,7 @@
         "willingness_to_pay": 5.5
       },
       "min_selected_score": 70.0,
-      "min_validate_score": 62.0,
+      "min_validate_score": 55.0,
       "name": "Balanced Analytical Default",
       "requires_measured": [],
       "weights": {
@@ -58,7 +58,7 @@
         "willingness_to_pay": 6.0
       },
       "min_selected_score": 70.0,
-      "min_validate_score": 62.0,
+      "min_validate_score": 55.0,
       "name": "Bootstrapped Micro-SaaS",
       "requires_measured": [],
       "weights": {
@@ -72,29 +72,14 @@
         "willingness_to_pay": 0.2
       }
     },
-    "measured_only": {
-      "min_criterion_scores": {},
-      "min_selected_score": 70.0,
-      "min_validate_score": 60.0,
-      "name": "Measured Only",
-      "requires_measured": [],
-      "weights": {
-        "build_feasibility": 0.0,
-        "competition_moat": 0.0,
-        "distribution_access": 0.0,
-        "market_demand": 0.25,
-        "pain_urgency": 0.4,
-        "retention_potential": 0.0,
-        "time_to_revenue": 0.0,
-        "willingness_to_pay": 0.35
-      }
-    },
     "quick_cashflow": {
       "min_criterion_scores": {
-        "distribution_access": 6.0
+        "build_feasibility": 7.0,
+        "distribution_access": 6.0,
+        "time_to_revenue": 6.5
       },
       "min_selected_score": 70.0,
-      "min_validate_score": 62.0,
+      "min_validate_score": 55.0,
       "name": "48-Hour MVP / Quick Cashflow",
       "requires_measured": [],
       "weights": {
