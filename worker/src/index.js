@@ -1,7 +1,7 @@
 // JSON API over the OpenMind D1 database.
 // Everything except /api/health needs a Google sign-in from an allowed email (ALLOWED_EMAILS
 // secret, see auth.js). Writes: the `sources` table, canvas connections (`flow_edges`) and
-// custom boards (`presets`), and "Run crawl" (crawl.js, GitHub workflow_dispatch); see flow.js and worker/FLOW_API.md. All SQL is parameterized and
+// custom boards (`presets`), and "Run crawl" (crawl.js: Mac pull-based by default, GitHub workflow_dispatch optional); see flow.js and worker/FLOW_API.md. All SQL is parameterized and
 // CORS is limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
 import presetData from "./presets.json" with { type: "json" };
 import { authorize } from "./auth.js";
@@ -256,7 +256,7 @@ export default {
           "Cache-Control": "private, no-store",
         });
       }
-      if (pathname === "/api/crawl/status") return json(await getCrawlStatus(env, fetchImpl), 200, noStore);
+      if (pathname === "/api/crawl/status") return json(await getCrawlStatus(env, fetchImpl, env.DB), 200, noStore);
       if (pathname === "/api/flow") return json({ ...(await getFlow(env.DB)), generated_at: new Date().toISOString() }, 200, noStore);
       if (pathname === "/api/boards") return json(await getBoards(env.DB), 200, noStore);
       if (pathname === "/api/results") return json({ ...(await getResults(env.DB, url.searchParams)), generated_at: new Date().toISOString() }, 200, noStore);

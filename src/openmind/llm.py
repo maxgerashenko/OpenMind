@@ -1,7 +1,10 @@
 """Configurable LLM clients for structured JSON analysis."""
 
 from abc import ABC, abstractmethod
+import asyncio
 import json
+import os
+import tempfile
 import re
 from typing import Any
 
@@ -144,6 +147,54 @@ class OllamaLLMClient(LLMClient):
         return extract_json_object(content)
 
 
+class ClaudeCodeLLMClient(LLMClient):
+    """Claude Code CLI (`claude -p`) on the user's own Claude subscription.
+
+    Runs headless with no tools and no saved session. API-key variables are removed from the
+    child's environment on purpose: with one set, the CLI would bill the API instead of using
+    the subscription login (or the CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`).
+    """
+
+    provider_name = "claude_code"
+
+    def __init__(self, binary: str = "claude", model: str = "", timeout: float = 300.0) -> None:
+        self.binary = binary
+        self.model = model
+        self.timeout = timeout
+
+    def _command(self, system_prompt: str) -> list[str]:
+        cmd = [
+            self.binary, "-p", "--output-format", "json", "--no-session-persistence",
+            "--tools", "", "--disable-slash-commands", "--system-prompt", system_prompt,
+        ]
+        if self.model:
+            cmd += ["--model", self.model]
+        return cmd
+
+    async def complete_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+        env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+        with tempfile.TemporaryDirectory() as cwd:  # no project files or CLAUDE.md in reach
+            proc = await asyncio.create_subprocess_exec(
+                *self._command(system_prompt), cwd=cwd, env=env,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                out, err = await asyncio.wait_for(
+                    proc.communicate(user_prompt.encode()), timeout=self.timeout
+                )
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+                raise RuntimeError(f"claude timed out after {self.timeout:.0f}s")
+        if proc.returncode != 0:
+            raise RuntimeError(f"claude exited {proc.returncode}: {err.decode(errors='replace')[:300]}")
+        envelope = json.loads(out.decode())
+        if envelope.get("is_error"):
+            raise RuntimeError(f"claude error: {str(envelope.get('result'))[:300]}")
+        return extract_json_object(str(envelope.get("result", "")))
+
+
 def build_llm_client(settings: Settings) -> LLMClient | None:
     """Instantiate the configured LLM client, or None for deterministic heuristic mode."""
     provider = settings.llm_provider.lower()
@@ -157,6 +208,10 @@ def build_llm_client(settings: Settings) -> LLMClient | None:
             api_key=settings.openai_api_key,
             model=settings.openai_model,
             base_url=settings.openai_base_url,
+        )
+    if provider == "claude_code":
+        return ClaudeCodeLLMClient(
+            binary=settings.claude_bin, model=settings.claude_model, timeout=settings.claude_timeout
         )
     if provider == "ollama":
         return OllamaLLMClient(
