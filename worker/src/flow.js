@@ -6,6 +6,11 @@
 import presetData from "./presets.json" with { type: "json" };
 import methodology from "./methodology.json" with { type: "json" };
 import flowDef from "./flow.json" with { type: "json" };
+import { ApiError } from "./errors.js";
+import {
+  attachCustomScores, CUSTOM_INPUTS, CUSTOM_PREFIX, loadCustom, loadIdeaValues, scoreSpec, validateSpec,
+} from "./custom.js";
+export { ApiError };
 
 export const CRITERIA = presetData.criteria;
 const CRITERION = Object.fromEntries(methodology.criteria.map(c => [c.id, c]));
@@ -21,19 +26,17 @@ const round1 = n => Math.round(n * 10) / 10;
 const round2 = n => Math.round(n * 100) / 100;
 const all = async (db, sql, ...args) => (await db.prepare(sql).bind(...args).all()).results;
 
-export class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
 
 // ---------- scoring (port of openmind.presets.evaluate_idea_with_preset) ----------
 
-export function normalizedWeights(weights) {
+// `ids` = the hypotheses a board may weight: the 8 criteria, plus the custom ones a custom board uses.
+export function normalizedWeights(weights, ids = CRITERIA) {
   const pos = {};
   let total = 0;
   for (const [k, v] of Object.entries(weights ?? {})) {
-    if (v > 0 && CRITERIA.includes(k)) { pos[k] = Number(v); total += Number(v); }
+    if (v > 0 && ids.includes(k)) { pos[k] = Number(v); total += Number(v); }
   }
-  if (total <= 0) return Object.fromEntries(CRITERIA.map(c => [c, 1 / CRITERIA.length]));
+  if (total <= 0) return Object.fromEntries(ids.map(c => [c, 1 / ids.length]));
   return Object.fromEntries(Object.entries(pos).map(([k, v]) => [k, v / total]));
 }
 
@@ -42,15 +45,17 @@ export function normalizedWeights(weights) {
 // counts the same gap as a neutral 5) but the idea cannot be selected until it is scored.
 // `not_assessable`: unmeasured hypotheses the board depends on; when any, no verdict is given.
 export function evaluateBoard(scores, board) {
-  const w = normalizedWeights(board.weights);
+  // Built-in boards never carry `extra`, so their results are exactly what they were before custom hypotheses.
+  const ids = [...CRITERIA, ...(board.extra ?? [])];
+  const w = normalizedWeights(board.weights, ids);
   let sum10 = 0;
   const breakdown = [];
-  for (const id of CRITERIA) {
+  for (const id of ids) {
     const weight = w[id] ?? 0;
     const missing = scores[id] == null;
     const score = missing ? 5.0 : scores[id];
     if (weight > 0) sum10 += score * weight;
-    breakdown.push({ id, score: missing ? null : score, weight: round2(weight * 100) / 100, weight_pct: round1(weight * 100), points: round2(score * 10 * weight) });
+    breakdown.push({ id, score: missing ? null : score, weight: round2(weight * 100) / 100, weight_pct: round1(weight * 100), points: round2(score * 10 * weight), ...(id.startsWith(CUSTOM_PREFIX) ? { custom: true } : {}) });
   }
   const score = round1(Math.min(100, Math.max(0, sum10 * 10)));
   const failed = [], unscored = [];
@@ -78,20 +83,27 @@ function boardFromRow(p) {
   };
 }
 
-export async function loadBoards(db) {
+export async function loadBoards(db, customs = null) {
   const custom = await all(db, "SELECT * FROM presets ORDER BY created_at, id");
+  const customIds = (customs ?? await loadCustom(db)).map(c => c.id);
   const boards = Object.values(BUILTIN).map(b => ({ ...b }));
-  for (const p of custom) if (!BUILTIN[p.id]) boards.push(boardFromRow(p));
+  for (const p of custom) {
+    if (BUILTIN[p.id]) continue;
+    const b = boardFromRow(p);
+    b.extra = customIds.filter(id => b.weights[id] > 0 || id in b.min_criterion_scores);
+    boards.push(b);
+  }
   return boards;
 }
 
 function publicBoard(b) {
-  const w = normalizedWeights(b.weights);
+  const ids = [...CRITERIA, ...(b.extra ?? [])];
+  const w = normalizedWeights(b.weights, ids);
   return {
     id: b.id, name: b.name, description: b.description ?? "", target_builder: b.target_builder ?? "",
     is_builtin: !!b.is_builtin,
-    weights: Object.fromEntries(CRITERIA.map(c => [c, Number(b.weights?.[c] ?? 0)])),
-    weights_pct: Object.fromEntries(CRITERIA.map(c => [c, round1((w[c] ?? 0) * 100)])),
+    weights: Object.fromEntries(ids.map(c => [c, Number(b.weights?.[c] ?? 0)])),
+    weights_pct: Object.fromEntries(ids.map(c => [c, round1((w[c] ?? 0) * 100)])),
     min_criterion_scores: b.min_criterion_scores ?? {},
     min_selected_score: b.min_selected_score, min_validate_score: b.min_validate_score,
     // Unmeasured hypotheses this board depends on; non-empty means every verdict is "not_assessable".
@@ -115,12 +127,15 @@ function ideaFromRow(r, runById) {
 }
 
 async function loadRunsAndIdeas(db) {
-  const [runs, ideas] = await Promise.all([
+  const [runs, ideas, customs] = await Promise.all([
     all(db, "SELECT id, query, sources_json, preset_id, status, llm_provider, signal_count, pain_point_count, idea_count, error, created_at, completed_at FROM runs ORDER BY created_at"),
     all(db, "SELECT * FROM ideas ORDER BY created_at"),
+    loadCustom(db),
   ]);
   const runById = new Map(runs.map(r => [r.id, r]));
-  return { runs, ideas: ideas.filter(i => runById.has(i.run_id)).map(i => ideaFromRow(i, runById)) };
+  const out = ideas.filter(i => runById.has(i.run_id)).map(i => ideaFromRow(i, runById));
+  await attachCustomScores(db, out, customs);
+  return { runs, ideas: out, customs };
 }
 
 const strip = ({ _criterion_scores, _pain_point_id, ...rest }) => rest;
@@ -173,9 +188,10 @@ const edgeId = (ft, fi, tt, ti) => `${ft}:${fi}>${tt}:${ti}`;
 // ---------- GET /api/flow ----------
 
 export async function getFlow(db) {
-  const [{ runs, ideas }, boards, edgeRows, sources, bySource, setting, inputStats, lastSources] = await Promise.all([
-    loadRunsAndIdeas(db),
-    loadBoards(db),
+  const loaded = await loadRunsAndIdeas(db);
+  const { runs, ideas, customs } = loaded;
+  const [boards, edgeRows, sources, bySource, setting, inputStats, lastSources] = await Promise.all([
+    loadBoards(db, customs),
     loadEdges(db),
     all(db, "SELECT id, name, description, url, enabled FROM sources ORDER BY created_at, id"),
     all(db, "SELECT source, COUNT(*) AS n, MAX(crawled_at) AS last FROM signals GROUP BY source"),
@@ -213,7 +229,10 @@ export async function getFlow(db) {
       signals_with_value: rows.reduce((a, r) => a + r.n, 0),
       signals_above_zero: rows.reduce((a, r) => a + (r.positive ?? 0), 0),
       by_source: rows.map(r => ({ source_id: r.source, signals: r.n, average: r.avg == null ? null : round2(r.avg) })),
-      feeds: flowDef.hypotheses.filter(h => h.terms.some(t => t.input === i.id) && (edge("input", i.id, "hypothesis", h.id)?.active ?? 0) && enabled).map(h => h.id),
+      feeds: [
+        ...flowDef.hypotheses.filter(h => h.terms.some(t => t.input === i.id) && (edge("input", i.id, "hypothesis", h.id)?.active ?? 0) && enabled).map(h => h.id),
+        ...customs.filter(c => c.inputs.includes(i.id) && enabled).map(c => c.id),
+      ],
     };
   });
 
@@ -235,10 +254,25 @@ export async function getFlow(db) {
     };
   });
 
+  for (const c of customs) {
+    const vals = latestIdeas.map(i => i.scores[c.id]).filter(v => v != null);
+    const terms = c.inputs.map(input => {
+      edges.push({ id: edgeId("input", input, "hypothesis", c.id), kind: "input_hypothesis", from: { type: "input", id: input }, to: { type: "hypothesis", id: c.id }, active: inputOn(input), connected: true, custom: true, effect: "read by this custom formula" });
+      return { input, effect: "read by this custom formula", default: true, connected: true, in_effect: inputOn(input), custom: true };
+    });
+    hypotheses.push({
+      id: c.id, name: c.name, category: "custom", description: c.description, is_killer_risk: false, scoring_anchors: c.anchors,
+      formula: c.formula, formula_detail: "Custom: computed when you open the app from the values saved with each idea, so it also applies to past runs.",
+      terms, inputs: terms.filter(t => t.in_effect).map(t => t.input), is_custom: true, origin: c.origin, spec: c.spec,
+      avg_score: vals.length ? round1(vals.reduce((a, b) => a + b, 0) / vals.length) : null,
+      scored_ideas: vals.length, ideas: latestIdeas.length,
+    });
+  }
+
   const boardsOut = boards.map(b => {
     const pb = publicBoard(b);
     const rows = rank(latestIdeas, b);
-    for (const c of CRITERIA) {
+    for (const c of [...CRITERIA, ...(b.extra ?? [])]) {
       if (pb.weights_pct[c] > 0) edges.push({ id: edgeId("hypothesis", c, "board", b.id), kind: "hypothesis_board", from: { type: "hypothesis", id: c }, to: { type: "board", id: b.id }, active: true, weight_pct: pb.weights_pct[c], editable: !b.is_builtin });
     }
     return { ...pb, latest: { run_id: last?.id ?? null, ideas: rows.length, ...verdictCounts(rows), top: rows.length ? { idea_id: rows[0].idea_id, title: rows[0].title, score: rows[0].score } : null } };
@@ -261,6 +295,7 @@ export async function getFlow(db) {
       last_run: last ? { run_id: last.id, created_at: last.created_at, status: last.status, signals: last.signal_count, scoring_mode: last.llm_provider, error: last.error } : null,
     },
     inputs, hypotheses, boards: boardsOut, edges,
+    custom_inputs: CUSTOM_INPUTS.map(i => ({ id: i.id, label: i.label, unit: i.unit, description: i.description })),
     default_board: DEFAULT_BOARD,
   };
 }
@@ -268,11 +303,13 @@ export async function getFlow(db) {
 // ---------- GET /api/boards, /api/results, /api/ideas/:id, /api/stats, /api/signals ----------
 
 export async function getBoards(db) {
-  return { boards: (await loadBoards(db)).map(publicBoard), criteria: CRITERIA, default_board: DEFAULT_BOARD };
+  const customs = await loadCustom(db);
+  return { boards: (await loadBoards(db, customs)).map(publicBoard), criteria: [...CRITERIA, ...customs.map(c => c.id)], default_board: DEFAULT_BOARD };
 }
 
 export async function getResults(db, params) {
-  const [{ runs, ideas }, boards] = await Promise.all([loadRunsAndIdeas(db), loadBoards(db)]);
+  const { runs, ideas, customs } = await loadRunsAndIdeas(db);
+  const boards = await loadBoards(db, customs);
   const board = pickBoard(boards, params.get("board"));
   const runId = pickRunId(runs, params.get("run"));
   const rows = rank(runId ? ideas.filter(i => i.run_id === runId) : ideas, board);
@@ -288,7 +325,8 @@ export async function getResults(db, params) {
 }
 
 export async function getIdea(db, ideaId, params) {
-  const [{ runs, ideas }, boards] = await Promise.all([loadRunsAndIdeas(db), loadBoards(db)]);
+  const { runs, ideas, customs } = await loadRunsAndIdeas(db);
+  const boards = await loadBoards(db, customs);
   const idea = ideas.find(i => i.idea_id === ideaId);
   if (!idea) throw new ApiError(404, "idea not found");
   const run = runs.find(r => r.id === idea.run_id);
@@ -308,12 +346,15 @@ export async function getIdea(db, ideaId, params) {
   return {
     idea: { ...strip(idea), score: ev.score, verdict: ev.verdict, failed: ev.failed, unscored: ev.unscored, not_assessable: ev.not_assessable },
     board: publicBoard(board),
-    breakdown: ev.breakdown.map(b => ({
-      ...b, name: CRITERION[b.id].name, formula: HYP[b.id].formula,
-      rationale: rationale[b.id]?.rationale ?? "", confidence: rationale[b.id]?.confidence ?? null,
-      // Inputs the formula read when this idea was scored; null for runs saved before this was recorded.
-      inputs_used: connections ? (connections[b.id] ?? []) : null,
-    })),
+    breakdown: ev.breakdown.map(b => {
+      const c = customs.find(x => x.id === b.id);
+      return {
+        ...b, name: c ? c.name : CRITERION[b.id].name, formula: c ? c.formula : HYP[b.id].formula,
+        rationale: rationale[b.id]?.rationale ?? "", confidence: rationale[b.id]?.confidence ?? null,
+        // Inputs the formula read when this idea was scored; null for runs saved before this was recorded.
+        inputs_used: c ? c.inputs : connections ? (connections[b.id] ?? []) : null,
+      };
+    }),
     scoring_mode: flow[0]?.scoring_mode ?? run?.llm_provider ?? null,
     inputs: inputRows.map(r => ({ id: r.input_id, label: INPUT[r.input_id]?.label ?? r.input_id, unit: INPUT[r.input_id]?.unit ?? "", value: r.value_num, detail: r.value_text })),
     inputs_recorded: inputRows.length > 0,
@@ -323,9 +364,9 @@ export async function getIdea(db, ideaId, params) {
 }
 
 export async function getStats(db, params) {
-  const [{ runs, ideas }, boards, sources, bySource, runSources, inputStats] = await Promise.all([
-    loadRunsAndIdeas(db),
-    loadBoards(db),
+  const { runs, ideas, customs } = await loadRunsAndIdeas(db);
+  const [boards, sources, bySource, runSources, inputStats] = await Promise.all([
+    loadBoards(db, customs),
     all(db, "SELECT id, name, enabled FROM sources ORDER BY created_at, id"),
     all(db, "SELECT source, COUNT(*) AS n FROM signals GROUP BY source"),
     all(db, "SELECT * FROM run_sources"),
@@ -348,9 +389,9 @@ export async function getStats(db, params) {
       ...sources.map(s => ({ id: s.id, name: s.name, enabled: !!s.enabled, signals: n.get(s.id) ?? 0 })),
       ...bySource.filter(r => !known.has(r.source)).map(r => ({ id: r.source, name: r.source, enabled: false, signals: r.n })),
     ],
-    hypothesis_scores: CRITERIA.map(id => {
+    hypothesis_scores: [...CRITERIA, ...customs.map(c => c.id)].map(id => {
       const vals = scoped.map(i => i.scores[id]).filter(v => v != null);
-      return { id, name: CRITERION[id].name, ideas: vals.length, avg: vals.length ? round1(vals.reduce((a, b) => a + b, 0) / vals.length) : null, min: vals.length ? Math.min(...vals) : null, max: vals.length ? Math.max(...vals) : null };
+      return { id, name: customs.find(c => c.id === id)?.name ?? CRITERION[id].name, ...(id.startsWith(CUSTOM_PREFIX) ? { custom: true } : {}), ideas: vals.length, avg: vals.length ? round1(vals.reduce((a, b) => a + b, 0) / vals.length) : null, min: vals.length ? Math.min(...vals) : null, max: vals.length ? Math.max(...vals) : null };
     }),
     inputs: flowDef.inputs.map(i => {
       const s = stat.get(i.id);
@@ -441,6 +482,7 @@ export async function setConnection(db, fromRaw, toRaw, active, email, body = {}
     return { ok: true, id, kind: "dataset_input", active, applies: "next_crawl" };
   }
   if (pair === "input>hypothesis") {
+    if (to.id.startsWith(CUSTOM_PREFIX)) throw new ApiError(422, "A custom hypothesis reads the inputs in its own formula. Edit the formula to change them.");
     const input = INPUT[from.id], hyp = HYP[to.id];
     if (!input || !hyp) throw new ApiError(404, "input or hypothesis not found");
     if (!hyp.terms.some(t => t.input === from.id)) {
@@ -452,7 +494,8 @@ export async function setConnection(db, fromRaw, toRaw, active, email, body = {}
     return { ok: true, id, kind: "input_hypothesis", active, applies: "next_crawl" };
   }
   if (pair === "hypothesis>board") {
-    if (!CRITERIA.includes(from.id)) throw new ApiError(404, "hypothesis not found");
+    const validIds = await hypothesisIds(db);
+    if (!validIds.includes(from.id)) throw new ApiError(404, "hypothesis not found");
     const board = await customBoard(db, to.id);
     const weights = { ...board.weights };
     if (active) {
@@ -464,7 +507,7 @@ export async function setConnection(db, fromRaw, toRaw, active, email, body = {}
       if (!Object.values(weights).some(v => v > 0)) throw new ApiError(422, "a board needs at least one hypothesis");
     }
     await db.prepare("UPDATE presets SET weights_json = ? WHERE id = ?").bind(JSON.stringify(weights), to.id).run();
-    return { ok: true, id, kind: "hypothesis_board", active, applies: "now", board: publicBoard({ ...board, weights }) };
+    return { ok: true, id, kind: "hypothesis_board", active, applies: "now", board: publicBoard({ ...board, weights, extra: validIds.filter(x => !CRITERIA.includes(x) && weights[x] > 0) }) };
   }
   throw new ApiError(400, "connect a source to the dataset, the dataset to an input, an input to a hypothesis, or a hypothesis to a board");
 }
@@ -473,7 +516,10 @@ export async function setConnection(db, fromRaw, toRaw, active, email, body = {}
 
 const BOARD_ID = /^[a-z0-9][a-z0-9_-]{1,39}$/;
 
-function validateBoardFields(body, base) {
+const extraIds = (b, validIds) => validIds.filter(x => !CRITERIA.includes(x) && (b.weights?.[x] > 0 || x in (b.min_criterion_scores ?? {})));
+const hypothesisIds = async db => [...CRITERIA, ...(await loadCustom(db)).map(c => c.id)];
+
+function validateBoardFields(body, base, validIds = CRITERIA) {
   const out = { ...base };
   const text = (k, max, required) => {
     if (!(k in body)) return;
@@ -486,19 +532,19 @@ function validateBoardFields(body, base) {
     if (!w || typeof w !== "object" || Array.isArray(w)) throw new ApiError(400, "weights must be an object of hypothesis id -> number");
     const clean = {};
     for (const [k, v] of Object.entries(w)) {
-      if (!CRITERIA.includes(k)) throw new ApiError(400, `unknown hypothesis "${k}"; only the 8 criteria can be weighted`);
+      if (!validIds.includes(k)) throw new ApiError(400, `unknown hypothesis "${k}"; only the 8 criteria and your custom hypotheses can be weighted`);
       if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 100) throw new ApiError(400, `weight for ${k} must be a number from 0 to 100`);
       clean[k] = v;
     }
     if (!Object.values(clean).some(v => v > 0)) throw new ApiError(400, "at least one weight must be above 0");
-    out.weights = Object.fromEntries(CRITERIA.map(c => [c, clean[c] ?? 0]));
+    out.weights = Object.fromEntries(validIds.map(c => [c, clean[c] ?? 0]));
   }
   if ("min_criterion_scores" in body) {
     const m = body.min_criterion_scores;
     if (!m || typeof m !== "object" || Array.isArray(m)) throw new ApiError(400, "min_criterion_scores must be an object of hypothesis id -> number");
     const clean = {};
     for (const [k, v] of Object.entries(m)) {
-      if (!CRITERIA.includes(k)) throw new ApiError(400, `unknown hypothesis "${k}"`);
+      if (!validIds.includes(k)) throw new ApiError(400, `unknown hypothesis "${k}"`);
       if (typeof v !== "number" || v < 1 || v > 10) throw new ApiError(400, `minimum for ${k} must be from 1 to 10`);
       clean[k] = v;
     }
@@ -517,7 +563,9 @@ const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g
 
 export async function createBoard(db, body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "JSON object expected");
-  const boards = await loadBoards(db);
+  const customs = await loadCustom(db);
+  const validIds = [...CRITERIA, ...customs.map(c => c.id)];
+  const boards = await loadBoards(db, customs);
   let base = { name: "", description: "", target_builder: "", weights: null, min_criterion_scores: {}, min_selected_score: 70, min_validate_score: 55 };
   if (body.copy_of != null) {
     const src = boards.find(b => b.id === body.copy_of);
@@ -525,7 +573,7 @@ export async function createBoard(db, body) {
     // A custom copy does not inherit `requires_measured` (the presets table has no column for it).
     base = { ...base, ...src, name: `${src.name} (copy)`, requires_measured: [] };
   }
-  const v = validateBoardFields(body, base);
+  const v = validateBoardFields(body, base, validIds);
   if (!v.name) throw new ApiError(400, "name is required");
   if (!v.weights) throw new ApiError(400, "weights are required (or pass copy_of)");
   let id = body.id;
@@ -541,17 +589,18 @@ export async function createBoard(db, body) {
   await db.prepare(
     "INSERT INTO presets (id, name, description, target_builder, weights_json, min_criterion_scores_json, min_selected_score, min_validate_score, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(id, v.name, v.description, v.target_builder, JSON.stringify(v.weights), JSON.stringify(v.min_criterion_scores), v.min_selected_score, v.min_validate_score, created).run();
-  return { ok: true, board: publicBoard({ ...v, id, is_builtin: false }) };
+  return { ok: true, board: publicBoard({ ...v, id, is_builtin: false, extra: extraIds(v, validIds) }) };
 }
 
 export async function updateBoard(db, id, body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "JSON object expected");
   const board = await customBoard(db, id);
-  const v = validateBoardFields(body, board);
+  const validIds = await hypothesisIds(db);
+  const v = validateBoardFields(body, board, validIds);
   await db.prepare(
     "UPDATE presets SET name = ?, description = ?, target_builder = ?, weights_json = ?, min_criterion_scores_json = ?, min_selected_score = ?, min_validate_score = ? WHERE id = ?")
     .bind(v.name, v.description, v.target_builder, JSON.stringify(v.weights), JSON.stringify(v.min_criterion_scores), v.min_selected_score, v.min_validate_score, id).run();
-  return { ok: true, board: publicBoard({ ...v, id, is_builtin: false }) };
+  return { ok: true, board: publicBoard({ ...v, id, is_builtin: false, extra: extraIds(v, validIds) }) };
 }
 
 export async function deleteBoard(db, id) {
@@ -559,3 +608,56 @@ export async function deleteBoard(db, id) {
   await db.prepare("DELETE FROM presets WHERE id = ?").bind(id).run();
   return { ok: true };
 }
+
+
+// ---------- custom hypotheses: preview before saving ----------
+
+// What a formula would do to the latest run, before it is saved. `id` = an existing custom hypothesis
+// being edited (shows before -> after and the custom boards that use it).
+export async function previewCustom(db, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "JSON object expected");
+  const spec = validateSpec(body.spec);
+  const { runs, ideas, customs } = await loadRunsAndIdeas(db);
+  const run = latestRun(runs);
+  const latest = run ? ideas.filter(i => i.run_id === run.id) : [];
+  const current = body.id ? customs.find(c => c.id === body.id) : null;
+  if (body.id && !current) throw new ApiError(404, "custom hypothesis not found");
+  const values = await loadIdeaValues(db, [{ inputs: [...new Set(spec.terms.flatMap(t => t.inputs))] }], new Set(latest.map(i => i.idea_id)));
+  const rows = latest.map(i => {
+    const v = values.get(i.idea_id) ?? {};
+    const after = scoreSpec(spec, v).score;
+    return { idea_id: i.idea_id, title: i.title, inputs: v, before: current ? (i.scores[current.id] ?? null) : null, after };
+  });
+  const scored = rows.filter(r => r.after != null);
+  const bucket = r => (r.after <= 3 ? "1-3" : r.after <= 6 ? "4-6" : r.after <= 8 ? "7-8" : "9-10");
+  const buckets = { "1-3": 0, "4-6": 0, "7-8": 0, "9-10": 0 };
+  for (const r of scored) buckets[bucket(r)] += 1;
+  const sorted = [...scored].sort((a, b) => b.after - a.after);
+  const samples = [...sorted.slice(0, 4), ...sorted.slice(-4).filter(r => !sorted.slice(0, 4).includes(r))];
+  const avg = a => (a.length ? round1(a.reduce((x, y) => x + y, 0) / a.length) : null);
+  // Custom boards that weight or use this hypothesis: how many ideas change verdict.
+  let boards = [];
+  if (current) {
+    const all_ = await loadBoards(db, customs);
+    boards = all_.filter(b => !b.is_builtin && (b.extra ?? []).includes(current.id)).map(b => {
+      let changed = 0;
+      for (const i of latest) {
+        const was = evaluateBoard(i.scores, b);
+        const scores = { ...i.scores };
+        const r = rows.find(x => x.idea_id === i.idea_id);
+        if (r.after == null) delete scores[current.id]; else scores[current.id] = r.after;
+        if (evaluateBoard(scores, b).verdict !== was.verdict) changed += 1;
+      }
+      return { id: b.id, name: b.name, verdict_changes: changed, ideas: latest.length };
+    });
+  }
+  return {
+    run_id: run?.id ?? null, ideas: latest.length, scored: scored.length, not_scored: latest.length - scored.length,
+    avg_before: current ? avg(rows.map(r => r.before).filter(v => v != null)) : null, avg_after: avg(scored.map(r => r.after)),
+    buckets, samples, boards,
+    built_in_boards_changed: 0,
+    note: latest.length && !scored.length ? "None of the latest ideas has values for these inputs yet. They are filled in by the next crawl." : "",
+  };
+}
+
+export { CUSTOM_INPUTS };

@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js";
 import { evaluate } from "../src/index.js";
 import { evaluateBoard } from "../src/flow.js";
+import { scoreSpec, validateSpec } from "../src/custom.js";
 import presets from "../src/presets.json" with { type: "json" };
 
 const ORIGIN = "https://maxgerashenko.github.io";
@@ -80,7 +81,8 @@ test("every flow endpoint is locked without an allowed Google account", async ()
     assert.equal((await api(env, "GET", p, undefined, null)).status, 401, p);
     assert.equal((await api(env, "GET", p, undefined, await token("stranger@example.com"))).status, 401, p);
   }
-  for (const [m, p] of [["POST", "/api/connections"], ["DELETE", "/api/connections?from=a&to=b"], ["POST", "/api/boards"], ["PATCH", "/api/boards/x"], ["DELETE", "/api/boards/x"]])
+  for (const [m, p] of [["POST", "/api/connections"], ["DELETE", "/api/connections?from=a&to=b"], ["POST", "/api/boards"], ["PATCH", "/api/boards/x"], ["DELETE", "/api/boards/x"],
+    ["POST", "/api/hypotheses"], ["POST", "/api/hypotheses/preview"], ["PATCH", "/api/hypotheses/custom_x"], ["DELETE", "/api/hypotheses/custom_x"]])
     assert.equal((await api(env, m, p, m === "DELETE" ? undefined : {}, null)).status, 401, `${m} ${p}`);
 });
 
@@ -106,12 +108,13 @@ test("GET /api/flow returns the whole canvas graph", async () => {
   assert.ok(hn.provides.includes("upvotes"));
   assert.equal(body.sources.find(s => s.id === "flippa").last_run.error, "HTTP 403");
   assert.equal(body.dataset.signals, 2);
-  assert.equal(body.inputs.length, 9);
+  assert.equal(body.inputs.length, 12);
   const reviews = body.inputs.find(i => i.id === "reviews");
   assert.deepEqual([reviews.status, reviews.enabled, reviews.signals_with_value], ["not_collected", false, 0]);
   assert.equal(body.inputs.find(i => i.id === "revenue").signals_with_value, 1);
   assert.deepEqual(body.inputs.find(i => i.id === "revenue").provided_by, ["empireflippers", "microns", "buymicrostartups"]);
-  assert.equal(body.hypotheses.length, 8);
+  assert.equal(body.hypotheses.filter(h => !h.is_custom).length, 8);
+  assert.deepEqual(body.hypotheses.filter(h => h.is_custom).map(h => h.id), ["custom_fresh_demand", "custom_real_user_voice", "custom_repeat_pain"]);
   const pay = body.hypotheses.find(h => h.id === "willingness_to_pay");
   assert.deepEqual(pay.inputs, ["budget_words"]);
   assert.equal(pay.terms.find(t => t.input === "money_mentioned").connected, false);
@@ -247,6 +250,137 @@ test("GET /api/stats and /api/signals", async () => {
   assert.deepEqual([listing.kind, listing.inputs.revenue.value], ["listing", 2500]);
   assert.equal((await api(env, "GET", "/api/signals?limit=1")).body.signals.length, 1);
   assert.equal((await api(env, "GET", "/api/signals?input=bogus")).status, 400);
+});
+
+
+// ---------- custom hypotheses ----------
+
+const spec = over => ({ base: 5, terms: [{ inputs: ["post_type"], fn: "linear", coef: 3 }], ...over });
+
+test("formula model: only named inputs and fixed functions, strictly validated", () => {
+  assert.ok(validateSpec(spec()));
+  const bad = [
+    [spec({ terms: [] }), /1 to 6 terms/],
+    [spec({ terms: Array(7).fill({ inputs: ["upvotes"], fn: "linear", coef: 1 }) }), /1 to 6 terms/],
+    [spec({ terms: [{ inputs: ["nope"], fn: "linear", coef: 1 }] }), /not an input/],
+    [spec({ terms: [{ inputs: ["money_mentioned"], fn: "linear", coef: 1 }] }), /not an input/],
+    [spec({ terms: [{ inputs: ["revenue"], fn: "linear", coef: 1 }] }), /not an input/],
+    [spec({ terms: [{ inputs: ["upvotes"], fn: "eval", coef: 1 }] }), /fn must be/],
+    [spec({ terms: [{ inputs: ["upvotes"], fn: "linear", coef: 99 }] }), /coef/],
+    [spec({ terms: [{ inputs: ["upvotes"], fn: "linear", coef: 1, run: "process.exit()" }] }), /unknown field/],
+    [spec({ terms: [{ inputs: ["upvotes"], fn: "tiers", coef: 1, tiers: [{ lt: 1, add: 1 }] }] }), /do not take a coef/],
+    [spec({ terms: [{ inputs: ["upvotes"], fn: "tiers", tiers: [] }] }), /tiers/],
+    [spec({ base: 11 }), /base/],
+    ["1 + 1", /object/],
+  ];
+  for (const [input, re] of bad) assert.throws(() => validateSpec(input), re);
+});
+
+test("scoring the three seeded formulas", () => {
+  const specs = Object.fromEntries([
+    ["voice", { base: 5, terms: [{ inputs: ["post_type"], fn: "linear", coef: 3 }] }],
+    ["fresh", { base: 2, terms: [{ inputs: ["upvotes", "comments"], fn: "log", coef: 2 }, { inputs: ["post_age_years"], fn: "tiers", tiers: [{ lt: 1, add: 3 }, { lt: 3, add: 1.5 }] }] }],
+    ["repeat", { base: 2, terms: [{ inputs: ["threads"], fn: "linear", coef: 1.5, offset: -1, input_min: 0 }, { inputs: ["community"], fn: "linear", coef: 1, offset: -1, input_min: 0 }] }],
+  ]);
+  assert.deepEqual([1, 0, -1].map(v => scoreSpec(specs.voice, { post_type: v }).score), [8, 5, 2]);
+  assert.equal(scoreSpec(specs.fresh, { upvotes: 90, comments: 9, post_age_years: 0.5 }).score, 9);   // 2 + 2*2 + 3
+  assert.equal(scoreSpec(specs.fresh, { upvotes: 0, comments: 0, post_age_years: 5 }).score, 2);       // old and ignored
+  assert.equal(scoreSpec(specs.fresh, { upvotes: 9, comments: 0 }).score, 4);                          // no age: that term is skipped, not zeroed
+  assert.equal(scoreSpec(specs.repeat, { threads: 1, community: 1 }).score, 2);
+  assert.equal(scoreSpec(specs.repeat, { threads: 5, community: 3 }).score, 10);                       // 2 + 6 + 2
+  assert.equal(scoreSpec(specs.repeat, { threads: 0, community: 0 }).score, 2);                        // never below the base through negatives
+  assert.equal(scoreSpec(specs.repeat, {}).score, null);                                               // nothing recorded = not scored
+  assert.equal(scoreSpec({ base: 9, terms: [{ inputs: ["upvotes"], fn: "linear", coef: 5 }] }, { upvotes: 10 }).score, 10); // clamped to 10
+});
+
+test("seeded custom hypotheses are listed, scored from stored inputs, and marked custom", async () => {
+  const { env, sqlite } = makeEnv();
+  sqlite.prepare("INSERT INTO idea_inputs VALUES ('idea_hi', 'run_2', 'post_type', 1, ''), ('idea_hi', 'run_2', 'threads', 3, ''), ('idea_hi', 'run_2', 'community', 2, '')").run();
+  const flow = (await api(env, "GET", "/api/flow")).body;
+  const voice = flow.hypotheses.find(h => h.id === "custom_real_user_voice");
+  assert.deepEqual([voice.is_custom, voice.category, voice.avg_score, voice.scored_ideas, voice.ideas], [true, "custom", 8, 1, 2]);
+  assert.match(voice.formula, /Post type/);
+  assert.equal(flow.hypotheses.find(h => h.id === "custom_repeat_pain").avg_score, 6);
+  assert.ok(flow.edges.some(e => e.id === "input:post_type>hypothesis:custom_real_user_voice" && e.custom));
+  const idea = (await api(env, "GET", "/api/ideas/idea_hi")).body;
+  assert.equal(idea.breakdown.find(b => b.id === "custom_real_user_voice"), undefined); // built-in boards do not weight it
+  assert.equal(idea.breakdown.length, 8);
+});
+
+test("custom hypotheses never change built-in board results", async () => {
+  const { env, sqlite } = makeEnv();
+  const before = (await api(env, "GET", "/api/results?board=bootstrapped_micro_saas&run=all")).body;
+  sqlite.prepare("INSERT INTO idea_inputs VALUES ('idea_hi', 'run_2', 'post_type', -1, ''), ('idea_lo', 'run_2', 'post_type', 1, '')").run();
+  const mid = (await api(env, "GET", "/api/results?board=bootstrapped_micro_saas&run=all")).body;
+  sqlite.prepare("UPDATE custom_hypotheses SET deleted = 1").run();
+  const gone = (await api(env, "GET", "/api/results?board=bootstrapped_micro_saas&run=all")).body;
+  const strip = r => r.ideas.map(i => [i.idea_id, i.score, i.verdict, i.breakdown.map(b => b.id)]);
+  assert.deepEqual(strip(mid), strip(before));
+  assert.deepEqual(strip(gone), strip(before));
+  for (const b of mid.ideas[0].breakdown) assert.ok(!b.custom);
+});
+
+test("create, preview, edit and delete a custom hypothesis (editors only)", async () => {
+  const { env, sqlite } = makeEnv();
+  sqlite.prepare("INSERT INTO idea_inputs VALUES ('idea_hi', 'run_2', 'upvotes', 120, ''), ('idea_lo', 'run_2', 'upvotes', 2, '')").run();
+  const body = { name: "Loud thread", description: "Busy post", spec: { base: 3, terms: [{ inputs: ["upvotes"], fn: "log", coef: 2 }] } };
+  const stranger = await token("stranger@example.com");
+  assert.equal((await api(env, "POST", "/api/hypotheses", body, stranger)).status, 401);
+
+  const preview = await api(env, "POST", "/api/hypotheses/preview", { spec: body.spec });
+  assert.equal(preview.status, 200);
+  assert.deepEqual([preview.body.ideas, preview.body.scored, preview.body.not_scored, preview.body.built_in_boards_changed], [2, 2, 0, 0]);
+  assert.equal(preview.body.samples[0].idea_id, "idea_hi");
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM custom_hypotheses").get().n, 3); // preview saves nothing
+  assert.equal((await api(env, "POST", "/api/hypotheses/preview", { spec: { base: 3, terms: [{ inputs: ["upvotes"], fn: "boom", coef: 1 }] } })).status, 400);
+
+  const created = await api(env, "POST", "/api/hypotheses", body);
+  assert.deepEqual([created.status, created.body.id], [201, "custom_loud_thread"]);
+  assert.equal((await api(env, "POST", "/api/hypotheses", body)).body.id, "custom_loud_thread_2");
+  let flow = (await api(env, "GET", "/api/flow")).body;
+  assert.equal(flow.hypotheses.find(h => h.id === "custom_loud_thread").avg_score, 5.6);
+
+  // use it on a custom copy of a board, with a minimum
+  const copy = (await api(env, "POST", "/api/boards", { copy_of: "bootstrapped_micro_saas" })).body.board;
+  const put = await api(env, "PATCH", `/api/boards/${copy.id}`, { weights: { ...copy.weights, custom_loud_thread: 10 }, min_criterion_scores: { custom_loud_thread: 6 } });
+  assert.equal(put.status, 200);
+  assert.ok(put.body.board.weights_pct.custom_loud_thread > 0);
+  const edit = await api(env, "POST", "/api/hypotheses/preview", { id: "custom_loud_thread", spec: { base: 1, terms: [{ inputs: ["upvotes"], fn: "linear", coef: 0.01 }] } });
+  assert.equal(edit.body.boards[0].id, copy.id);
+  assert.ok(edit.body.avg_before > edit.body.avg_after);
+
+  assert.equal((await api(env, "PATCH", "/api/hypotheses/custom_loud_thread", { name: "Loud" })).status, 200);
+  assert.equal((await api(env, "PATCH", "/api/hypotheses/pain_urgency", { name: "x" })).status, 409);
+  assert.equal((await api(env, "DELETE", "/api/hypotheses/pain_urgency")).status, 409);
+  assert.equal((await api(env, "DELETE", "/api/hypotheses/custom_loud_thread")).status, 200);
+  assert.equal(sqlite.prepare("SELECT deleted FROM custom_hypotheses WHERE id = 'custom_loud_thread'").get().deleted, 1);
+  flow = (await api(env, "GET", "/api/flow")).body;
+  assert.ok(!flow.hypotheses.some(h => h.id === "custom_loud_thread"));
+  // the board that weighted it keeps working without it
+  const res = await api(env, "GET", `/api/results?board=${copy.id}&run=all`);
+  assert.equal(res.status, 200);
+  assert.ok(!("custom_loud_thread" in res.body.board.weights));
+});
+
+test("a minimum on a custom hypothesis: unscored ideas are not failed, but cannot be selected until scored", () => {
+  const board = { weights: { pain_urgency: 1, custom_real_user_voice: 1 }, min_criterion_scores: { custom_real_user_voice: 7 }, min_selected_score: 50, min_validate_score: 40, extra: ["custom_real_user_voice"] };
+  const old = evaluateBoard({ pain_urgency: 8 }, board);                                     // scored before the hypothesis existed
+  assert.deepEqual([old.failed, old.unscored.map(u => u.id), old.verdict], [[], ["custom_real_user_voice"], "validate_first"]);
+  const low = evaluateBoard({ pain_urgency: 8, custom_real_user_voice: 3 }, board);          // scored and low: fails the minimum
+  assert.deepEqual(low.failed.map(f => f.id), ["custom_real_user_voice"]);
+  const good = evaluateBoard({ pain_urgency: 8, custom_real_user_voice: 8 }, board);
+  assert.deepEqual([good.failed.length, good.unscored.length, good.verdict], [0, 0, "selected"]);
+});
+
+test("a custom hypothesis cannot be rewired like a built-in one, and built-in boards stay read-only", async () => {
+  const { env } = makeEnv();
+  const r = await api(env, "DELETE", "/api/connections?from=input:post_type&to=hypothesis:custom_real_user_voice");
+  assert.equal(r.status, 422);
+  assert.match(r.body.error, /Edit the formula/);
+  const w = await api(env, "PATCH", "/api/boards/bootstrapped_micro_saas", { weights: { custom_real_user_voice: 1 } });
+  assert.equal(w.status, 409);
+  const bad = await api(env, "POST", "/api/boards", { name: "X", weights: { custom_nope: 1 } });
+  assert.equal(bad.status, 400);
 });
 
 test("verdict rules of 2026-12-10: not assessable, unscored minimums", () => {

@@ -15,7 +15,9 @@ no values.
 
 from __future__ import annotations
 
+import json
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel
@@ -82,6 +84,24 @@ INPUTS: list[InputDef] = [
         note="Collected for every post. Its two formula terms are off until you connect them.",
     ),
     InputDef(
+        id="post_type", label="Post type", unit="-1 promo, 0 unclear, +1 user",
+        description="Whether a post reads like a real user asking or complaining (+1), a seller promoting "
+                    "their own product (-1), or neither (0). Averaged over the posts behind an idea.",
+        read_from="post title only (Show HN, Launch HN, \"I built\" = promo; a question or a pain word = user)",
+        note="A rough title check, not a judgement of the whole post.",
+    ),
+    InputDef(
+        id="post_age_years", label="Post age", unit="years",
+        description="How old the newest post behind an idea is.",
+        read_from="the date the post was published (Hacker News, Reddit)",
+        note="Only posts with a publish date count; web and RSS hits often have none.",
+    ),
+    InputDef(
+        id="threads", label="Threads", unit="distinct posts",
+        description="How many separate posts (threads) back the same idea.",
+        read_from="distinct post links behind an idea",
+    ),
+    InputDef(
         id="revenue", label="Revenue", unit="USD per month",
         description="Monthly revenue of small software businesses listed for sale.",
         read_from="marketplace listings (trailing-12-month revenue is divided by 12)",
@@ -108,10 +128,10 @@ INPUTS: list[InputDef] = [
 INPUTS_BY_ID: dict[str, InputDef] = {i.id: i for i in INPUTS}
 
 # What each crawler can deliver. A source added in the UI without a crawler provides nothing.
-_POST = ["pain_words", "budget_words", "money_mentioned"]
+_POST = ["pain_words", "budget_words", "money_mentioned", "post_type", "threads"]
 SOURCE_PROVIDES: dict[str, list[str]] = {
-    "hackernews": _POST + ["upvotes", "comments", "community"],
-    "reddit": _POST + ["upvotes", "comments", "community"],
+    "hackernews": _POST + ["upvotes", "comments", "community", "post_age_years"],
+    "reddit": _POST + ["upvotes", "comments", "community", "post_age_years"],
     "web": _POST + ["community"],
     "rss": _POST + ["community"],
     "podcast": ["money_mentioned"],
@@ -257,6 +277,94 @@ CREATE TABLE IF NOT EXISTS run_flow (
 );
 """
 
+CUSTOM_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS custom_hypotheses (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    anchors_json TEXT NOT NULL DEFAULT '{}',
+    spec_json TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'user',
+    deleted INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+);
+"""
+
+# Custom hypotheses are extra 1-10 scores kept in D1 and computed by the Worker from the values
+# saved per idea (`idea_inputs`). They never replace or change the 8 criteria above. The three
+# below are the first ones (from the audit); they can be edited or deleted in the app.
+# Formula model: score = clamp(base + sum(terms), 1, 10); see worker/src/custom.js.
+CUSTOM_HYPOTHESIS_SEEDS: list[dict[str, Any]] = [
+    {
+        "id": "custom_real_user_voice",
+        "name": "Real user voice",
+        "description": "Is the pain written by people who have it, or by someone promoting their own product?",
+        "anchors": {
+            "1-3": "seller promoting their own product",
+            "4-6": "unclear",
+            "7-8": "a user asks or complains",
+            "9-10": "several users confirm in comments",
+        },
+        # post type: +1 user question/complaint, 0 unclear, -1 promo  ->  8 / 5 / 2
+        "spec": {"base": 5, "terms": [{"inputs": ["post_type"], "fn": "linear", "coef": 3}]},
+    },
+    {
+        "id": "custom_fresh_demand",
+        "name": "Fresh demand",
+        "description": "Is the demand recent and active, not an old thread nobody reads?",
+        "anchors": {
+            "1-3": "old and ignored",
+            "4-6": "recent but quiet, or old and busy",
+            "7-8": "recent with 30+ engagement",
+            "9-10": "recent with 300+",
+        },
+        "spec": {
+            "base": 2,
+            "terms": [
+                {"inputs": ["upvotes", "comments"], "fn": "log", "coef": 2},
+                {"inputs": ["post_age_years"], "fn": "tiers", "tiers": [{"lt": 1, "add": 3}, {"lt": 3, "add": 1.5}]},
+            ],
+        },
+    },
+    {
+        "id": "custom_repeat_pain",
+        "name": "Repeat pain",
+        "description": "Do several separate threads and communities describe the same problem?",
+        "anchors": {
+            "1-3": "one post",
+            "4-6": "two or three threads",
+            "7-8": "four or more threads or two communities",
+            "9-10": "five or more threads across three communities",
+        },
+        "spec": {
+            "base": 2,
+            "terms": [
+                {"inputs": ["threads"], "fn": "linear", "coef": 1.5, "offset": -1, "input_min": 0},
+                {"inputs": ["community"], "fn": "linear", "coef": 1, "offset": -1, "input_min": 0},
+            ],
+        },
+    },
+]
+
+
+def custom_hypothesis_seed_sql() -> str:
+    """Idempotent seed: a row deleted in the app stays deleted (soft delete, INSERT OR IGNORE)."""
+    lines = []
+    for h in CUSTOM_HYPOTHESIS_SEEDS:
+        values = [
+            h["id"], h["name"], h["description"], json.dumps(h["anchors"]), json.dumps(h["spec"]),
+        ]
+        quoted = ", ".join("'" + v.replace("'", "''") + "'" for v in values)
+        lines.append(
+            "INSERT OR IGNORE INTO custom_hypotheses "
+            "(id, name, description, anchors_json, spec_json, origin, deleted, created_at, updated_at, updated_by) "
+            f"VALUES ({quoted}, 'seed', 0, '{_SEED_AT}', '{_SEED_AT}', '');"
+        )
+    return "\n".join(lines)
+
+
 _SEED_AT = "2026-12-10T13:00:00+00:00"
 
 FLOW_EDGE_SEED_SQL = (
@@ -315,6 +423,33 @@ def _tokens(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
 
+_PROMO_TITLE = re.compile(
+    r"^\s*(show|launch)\s+hn\b|\bi\s+(built|made|created|launched)\b|\b(introducing|we(?:'| ha)ve launched)\b",
+    re.IGNORECASE,
+)
+_ASK_TITLE = re.compile(r"^\s*ask\s+hn\b|\?", re.IGNORECASE)
+
+
+def classify_post(title: str) -> tuple[int, str]:
+    """+1 user question/complaint, -1 seller promoting their own product, 0 unclear. Title only."""
+    if _PROMO_TITLE.search(title):
+        return -1, "promo"
+    if _ASK_TITLE.search(title) or (_tokens(title) & PAIN_KEYWORDS):
+        return 1, "user"
+    return 0, "unclear"
+
+
+def _age_years(signal: RawSignal) -> float | None:
+    if signal.published_at is None:
+        return None
+    published, crawled = signal.published_at, signal.crawled_at
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=timezone.utc)
+    if crawled.tzinfo is None:
+        crawled = crawled.replace(tzinfo=timezone.utc)
+    return round(max(0.0, (crawled - published).total_seconds() / (365.25 * 86400)), 2)
+
+
 def _fmt_money(value: float) -> str:
     return f"${value:,.0f}"
 
@@ -367,6 +502,15 @@ def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, st
     if "money_mentioned" in provides:
         amounts = money_mentions(text)
         out.append(("money_mentioned", float(len(amounts)), ", ".join(amounts[:10])))
+    if "post_type" in provides:
+        value, label = classify_post(signal.title)
+        out.append(("post_type", float(value), label))
+    if "post_age_years" in provides:
+        age = _age_years(signal)
+        if age is not None:
+            out.append(("post_age_years", age, f"published {signal.published_at:%Y-%m-%d}"))
+    if "threads" in provides:
+        out.append(("threads", 1.0, signal.url))
     return out
 
 
@@ -392,6 +536,18 @@ def compute_idea_inputs(
     out.append(("community", float(len(communities)), ", ".join(communities)))
     amounts = money_mentions(" ".join(f"{s.title} {s.body}" for s in linked_signals))
     out.append(("money_mentioned", float(len(amounts)), ", ".join(amounts[:10])))
+    if linked_signals:
+        kinds = [classify_post(s.title) for s in linked_signals]
+        counts = {k: sum(1 for _, label in kinds if label == k) for k in ("user", "promo", "unclear")}
+        out.append((
+            "post_type", round(sum(v for v, _ in kinds) / len(kinds), 2),
+            f"{counts['user']} user, {counts['promo']} promo, {counts['unclear']} unclear",
+        ))
+        ages = [a for a in (_age_years(s) for s in linked_signals) if a is not None]
+        if ages:
+            out.append(("post_age_years", min(ages), f"newest of {len(ages)} dated post(s)"))
+        urls = {s.url for s in linked_signals if s.url}
+        out.append(("threads", float(len(urls)), f"{len(urls)} distinct post link(s)"))
     return out
 
 

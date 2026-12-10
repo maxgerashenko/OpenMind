@@ -33,7 +33,7 @@ const fmtDateTime = v => (v ? new Date(v).toLocaleString("en", { month: "short",
 const VERD = { selected: "Selected", validate_first: "Validate first", rejected: "Rejected", not_assessable: "Not assessable" };
 const ICON = { selected: "✓", validate_first: "?", rejected: "✕", not_assessable: "–" };
 const SHORT = { pain_urgency: "Pain", market_demand: "Demand", willingness_to_pay: "Pay", competition_moat: "Moat", distribution_access: "Reach", build_feasibility: "Build", time_to_revenue: "Speed", retention_potential: "Retain" };
-const INPUT_ICON = { pain_words: "!", budget_words: "B", upvotes: "▲", comments: "“", community: "@", money_mentioned: "$", revenue: "↗", capital: "◆", reviews: "★" };
+const INPUT_ICON = { post_type: "✎", post_age_years: "⏱", threads: "≡", pain_words: "!", budget_words: "B", upvotes: "▲", comments: "“", community: "@", money_mentioned: "$", revenue: "↗", capital: "◆", reviews: "★" };
 const RUN_STATUS = { ok: "OK", partial: "Partly read", empty: "Nothing found", failed: "Failed" };
 const Verdict = v => h("span", { class: "pill " + v }, h("i", { "aria-hidden": "true" }, ICON[v]), " ", VERD[v]);
 
@@ -277,6 +277,7 @@ const NEXT = " It takes effect at the next crawl.";
 function setEdge(e, on) {
   const [, aid] = e.a.split(":"), [, bid] = e.b.split(":");
   state.selEdge = null;
+  if (e.kind === "input_hypothesis" && hyp(bid)?.is_custom) return toast("A custom hypothesis reads the inputs in its own formula. Edit the formula to change them.");
   if (e.kind === "hypothesis_board") return setBoardWeight(bid, aid, on);
   const call = () => (on ? api("POST", "/api/connections", { from: e.a, to: e.b }) : api("DELETE", `/api/connections?from=${encodeURIComponent(e.a)}&to=${encodeURIComponent(e.b)}`));
   const what = e.kind === "source_dataset" ? `${source(aid)?.name || aid} is ${on ? "active" : "not active now"}.`
@@ -299,6 +300,7 @@ function connect(a, key) {
   const ok = { source: "dataset", dataset: "input", input: "hypothesis", hypothesis: "board" }[a.type] === tt;
   if (!ok) return toast("Connect a source to the dataset, the dataset to an input, an input to a hypothesis, or a hypothesis to a board.");
   if (a.type === "hypothesis") return setBoardWeight(tid, a.id, true);
+  if (a.type === "input" && hyp(tid)?.is_custom) return toast("A custom hypothesis reads the inputs in its own formula. Edit the formula to change them.");
   const kind = { source: "source_dataset", dataset: "dataset_input", input: "input_hypothesis" }[a.type];
   const cur = flow.edges.find(e => e.id === a.key + ">" + key);
   if (cur?.active) return toast("Already connected.");
@@ -334,7 +336,7 @@ function nodeBody(n) {
   }
   if (n.type === "hypothesis") {
     const c = hyp(n.id);
-    return [h("div", { class: "nt" }, c.name, c.is_killer_risk ? h("em", { class: "risk" }, "risk") : null), h("div", { class: "nm fx" }, c.formula),
+    return [h("div", { class: "nt" }, c.name, c.is_killer_risk ? h("em", { class: "risk" }, "risk") : null, c.is_custom ? h("em", { class: "prop custom" }, "custom") : null), h("div", { class: "nm fx" }, c.formula),
       h("div", { class: "nm" }, h("span", { class: "mini" }, h("i", { style: `width:${(c.avg_score || 0) * 10}%` })), h("b", {}, c.avg_score == null ? "no scores" : "avg " + fx(c.avg_score)))];
   }
   const b = board(n.id), c = counts(b);
@@ -469,6 +471,7 @@ function Pane() {
     const c = hyp(sel.id); if (!c) return null;
     const ideas = latestIdeas();
     return h("aside", { class: "pane" }, head("Hypothesis", c.name), h("p", {}, c.description),
+      c.is_custom ? h("p", { class: "sub" }, h("em", { class: "prop custom" }, "custom"), " Your own hypothesis. The 8 built-in ones are unchanged and read-only.", edit ? [" ", h("button", { class: "linkb", onclick: () => openHyp(c) }, "Edit formula")] : null) : null,
       h("h3", {}, "Formula"), h("div", { class: "formula" }, h("b", {}, "score = "), c.formula), h("p", { class: "sub" }, c.formula_detail),
       h("h3", {}, "Inputs"),
       h("ul", { class: "plist" }, c.terms.map(t => h("li", {}, h("button", { class: "prow", onclick: () => select("input", t.input) }, h("span", { class: "dot" + (t.in_effect ? " on" : "") }), h("span", { class: "grow" }, h("b", {}, input(t.input)?.label || t.input), h("small", {}, t.effect + (t.in_effect ? "" : t.connected ? " · waiting for the input" : " · not connected"))))))),
@@ -678,19 +681,167 @@ function Stats() {
 }
 function Hypotheses() {
   const m = use("/api/methodology").value, look = Object.fromEntries((m?.criteria || []).map(c => [c.id, c.evidence_signals || []]));
-  return h("div", { class: "page" }, h("h1", {}, "Hypotheses"), h("p", { class: "sub" }, "The 8 questions every idea is scored on: what each one reads, its formula, and how much each board counts it."),
+  const nCustom = flow.hypotheses.filter(c => c.is_custom).length;
+  return h("div", { class: "page" }, h("div", { class: "pagehead" }, h("h1", {}, "Hypotheses"), h("button", { class: "btn sm", onclick: () => openHyp(null) }, "+ New hypothesis")),
+    h("p", { class: "sub" }, `The 8 built-in questions every idea is scored on, and ${nCustom} custom one${nCustom === 1 ? "" : "s"} you added: what each reads, its formula, and how much each board counts it. Built-in hypotheses are read-only; custom ones are marked and can be edited here.`),
     m ? h("section", { class: "hsec" }, h("h2", {}, "How an idea gets its score"), h("ol", { class: "steps" }, m.scoring.map(t => h("li", {}, t)))) : null,
     h("section", { class: "hsec crit" }, flow.hypotheses.map(c => h("details", {},
-      h("summary", {}, h("span", {}, h("b", {}, c.name), c.is_killer_risk ? [" ", h("em", { class: "risk" }, "risk")] : null, h("span", { class: "sub" }, " · " + c.category)), h("span", { class: "sub" }, c.avg_score == null ? "no scores yet" : "avg " + fx(c.avg_score))),
+      h("summary", {}, h("span", {}, h("b", {}, c.name), c.is_killer_risk ? [" ", h("em", { class: "risk" }, "risk")] : null, c.is_custom ? [" ", h("em", { class: "prop custom" }, "custom")] : h("span", { class: "sub" }, " · " + c.category)), h("span", { class: "sub" }, c.avg_score == null ? "no scores yet" : "avg " + fx(c.avg_score) + (c.is_custom ? ` (${c.scored_ideas} of ${c.ideas} ideas)` : ""))),
       h("p", {}, c.description), h("div", { class: "formula" }, h("b", {}, "score = "), c.formula), h("p", { class: "sub" }, c.formula_detail),
       h("h4", {}, "Inputs"), h("ul", {}, c.terms.map(t => h("li", {}, h("b", {}, (input(t.input)?.label || t.input) + ": "), t.effect, h("span", { class: "sub" }, t.in_effect ? " (connected)" : t.connected ? " (connected, input not available)" : " (not connected)")))),
       look[c.id]?.length ? [h("h4", {}, "What to look for"), h("ul", {}, look[c.id].map(t => h("li", {}, t)))] : null,
       h("h4", {}, "Scoring guide (1-10)"), h("ul", {}, Object.entries(c.scoring_anchors || {}).map(([k, v]) => h("li", {}, h("b", {}, k + ": "), v))),
-      h("button", { class: "linkb", onclick: () => { state.view = "flow"; select("hypothesis", c.id); } }, "Show on the canvas")))),
+      h("button", { class: "linkb", onclick: () => { state.view = "flow"; select("hypothesis", c.id); } }, "Show on the canvas"), c.is_custom ? [" ", h("button", { class: "linkb", onclick: () => openHyp(c) }, "Edit")] : null))),
     h("section", { class: "hsec" }, h("h2", {}, "Weight of each hypothesis per board"),
       h("div", { class: "tile wide" }, h("table", { class: "rank cmp" },
         h("thead", {}, h("tr", {}, h("th", {}, "Board"), criteria().map(k => h("th", { class: "num", title: hyp(k).name }, short(k))), h("th", { class: "num" }, "Selected at"), h("th", { class: "num" }, "Validate at"))),
         h("tbody", {}, flow.boards.map(b => h("tr", { onclick: () => { state.view = "flow"; state.board = b.id; select("board", b.id); } }, h("td", {}, b.name, b.is_builtin ? "" : " (custom)"), criteria().map(k => h("td", { class: "num heat", style: `--v:${Math.min(1, pct(b, k) / 30)}` }, pct(b, k) + "%")), h("td", { class: "num" }, b.min_selected_score), h("td", { class: "num" }, b.min_validate_score))))))));
+}
+
+/* ---------- custom hypotheses: editor with a preview before saving ---------- */
+// A custom hypothesis is a name plus a safe formula: start + terms, kept between 1 and 10. Each term reads
+// named inputs through one of three fixed functions (the Worker checks and runs them; no code is stored).
+const hedit = { open: false, id: null, d: null, preview: null, previewErr: "", busy: false, timer: null, seq: 0 };
+const FN_LABEL = { linear: "Add per unit", log: "Add on a log scale", tiers: "Add by steps" };
+const FN_HELP = {
+  linear: "coefficient × (inputs + offset). Example: 1.5 × (threads − 1).",
+  log: "coefficient × log10(1 + inputs + offset). Grows fast at first, then flattens. Example: 2 × log10(1 + upvotes + comments).",
+  tiers: "The first step whose limit the value is below adds its points; otherwise the “otherwise” points. Example: under 1 year +3, under 3 years +1.5.",
+};
+const blankTerm = () => ({ fn: "linear", inputs: [], coef: "1", offset: "", input_min: "", cap: "", floor: "", tiers: [{ lt: "", add: "" }], otherwise: "" });
+const sv = v => (v == null ? "" : String(v));
+function draftFromHyp(c) {
+  return {
+    name: c.name, description: c.description || "", base: sv(c.spec.base),
+    terms: c.spec.terms.map(t => ({ ...blankTerm(), fn: t.fn, inputs: [...t.inputs], coef: sv(t.coef), offset: sv(t.offset), input_min: sv(t.input_min), cap: sv(t.cap), floor: sv(t.floor), tiers: (t.tiers || [{ lt: "", add: "" }]).map(x => ({ lt: sv(x.lt), add: sv(x.add) })), otherwise: sv(t.otherwise) })),
+    anchors: c.scoring_anchors || {},
+  };
+}
+function toNum(str, what) {
+  const t = String(str ?? "").trim();
+  if (t === "") return undefined;
+  const v = Number(t);
+  if (!Number.isFinite(v)) throw new Error(`${what} must be a number`);
+  return v;
+}
+// Draft (text fields) -> the formula object the API expects; throws a readable error.
+function specOf(d) {
+  const base = toNum(d.base, "Start");
+  if (base === undefined) throw new Error("Give the formula a start value (for example 5).");
+  if (!d.terms.length) throw new Error("Add at least one term.");
+  const terms = d.terms.map((t, i) => {
+    const at = `Term ${i + 1}`;
+    if (!t.inputs.length) throw new Error(`${at}: choose at least one input.`);
+    const o = { inputs: t.inputs, fn: t.fn };
+    for (const [k, label] of [["offset", "offset"], ["input_min", "lowest input"], ["cap", "most points"], ["floor", "fewest points"]]) { const v = toNum(t[k], `${at} ${label}`); if (v !== undefined) o[k] = v; }
+    if (t.fn === "tiers") {
+      const tiers = t.tiers.filter(x => String(x.lt).trim() !== "" || String(x.add).trim() !== "").map(x => ({ lt: toNum(x.lt, `${at} step limit`), add: toNum(x.add, `${at} step points`) }));
+      if (!tiers.length || tiers.some(x => x.lt === undefined || x.add === undefined)) throw new Error(`${at}: every step needs a limit and points.`);
+      o.tiers = tiers;
+      const ow = toNum(t.otherwise, `${at} otherwise`); if (ow !== undefined) o.otherwise = ow;
+    } else {
+      const c = toNum(t.coef, `${at} coefficient`); if (c === undefined) throw new Error(`${at}: give a coefficient.`);
+      o.coef = c;
+    }
+    return o;
+  });
+  return { base, terms };
+}
+function openHyp(c) {
+  hedit.open = true; hedit.id = c?.id || null; hedit.preview = null; hedit.previewErr = ""; hedit.busy = false;
+  hedit.d = c ? draftFromHyp(c) : { name: "", description: "", base: "5", terms: [blankTerm()], anchors: {} };
+  render(); queuePreview(0);
+}
+function closeHyp() { hedit.open = false; clearTimeout(hedit.timer); render(); }
+function queuePreview(ms = 450) {
+  clearTimeout(hedit.timer);
+  hedit.timer = setTimeout(async () => {
+    const seq = ++hedit.seq;
+    let spec;
+    try { spec = specOf(hedit.d); } catch (e) { hedit.preview = null; hedit.previewErr = e.message; return paintPreview(); }
+    try {
+      const r = await api("POST", "/api/hypotheses/preview", { id: hedit.id || undefined, spec });
+      if (seq !== hedit.seq) return;
+      hedit.preview = r; hedit.previewErr = "";
+    } catch (e) { if (seq !== hedit.seq) return; hedit.preview = null; hedit.previewErr = e.message; }
+    paintPreview();
+  }, ms);
+}
+const paintPreview = () => $("#hprev")?.replaceChildren(...PreviewBody().filter(Boolean));
+function PreviewBody() {
+  if (hedit.previewErr) return [h("p", { class: "warn" }, hedit.previewErr)];
+  const p = hedit.preview;
+  if (!p) return [h("p", { class: "sub" }, "Working out the preview…")];
+  if (!p.ideas) return [h("p", { class: "sub" }, "No ideas yet, so nothing to preview. The formula is saved and applies after the first crawl.")];
+  const max = Math.max(1, ...Object.values(p.buckets));
+  return [
+    h("p", {}, h("b", {}, `${p.scored} of ${p.ideas}`), ` ideas in the latest run get a score${p.avg_after == null ? "." : ", average "}`, p.avg_after == null ? null : h("b", {}, fx(p.avg_after)),
+      p.avg_before != null && p.avg_after != null ? ` (was ${fx(p.avg_before)})` : null, "."),
+    p.note ? h("p", { class: "warn" }, p.note) : p.not_scored ? h("p", { class: "sub" }, `${p.not_scored} idea(s) have no values for these inputs yet (filled in at the next crawl); they stay unscored, never zero.`) : null,
+    h("div", { class: "hbars" }, Object.entries(p.buckets).map(([k, v]) => h("div", { class: "hb" }, h("span", {}, "Score " + k), h("span", { class: "bt" }, h("span", { class: "bf", style: `width:${v / max * 100}%` })), h("b", {}, v)))),
+    p.samples.length ? h("ul", { class: "plist" }, p.samples.map(x => h("li", {}, h("div", { class: "prow static" }, h("span", { class: "grow" }, h("b", {}, x.title), h("small", {}, Object.entries(x.inputs).map(([k, v]) => `${input(k)?.label || k} ${fx(v, 2)}`).join(" · "))), h("b", {}, x.before != null ? `${fx(x.before)} → ${fx(x.after)}` : fx(x.after)))))) : null,
+    p.boards.length ? h("p", { class: "sub" }, "Custom boards using it: " + p.boards.map(b => `${b.name} (${b.verdict_changes} verdict change${b.verdict_changes === 1 ? "" : "s"})`).join("; ") + ".") : null,
+    h("p", { class: "sub" }, "The 8 built-in hypotheses and the built-in boards are not affected."),
+  ];
+}
+function TermEditor(t, i) {
+  const f = (k, label, ph) => h("label", { class: "dlgl sm" }, label, h("input", { type: "text", inputmode: "decimal", value: t[k], placeholder: ph || "", oninput: e => { t[k] = e.target.value; queuePreview(); } }));
+  return h("div", { class: "term" },
+    h("div", { class: "termh" }, h("b", {}, `Term ${i + 1}`),
+      h("select", { "aria-label": "Function", onchange: e => { t.fn = e.target.value; render(); queuePreview(); } }, Object.entries(FN_LABEL).map(([k, l]) => h("option", { value: k, selected: t.fn === k }, l))),
+      h("button", { class: "linkb", onclick: () => { hedit.d.terms.splice(i, 1); render(); queuePreview(); } }, "Remove")),
+    h("p", { class: "fine" }, FN_HELP[t.fn]),
+    h("div", { class: "chks" }, (flow.custom_inputs || []).map(x => h("label", { class: "chk", title: x.description }, h("input", { type: "checkbox", checked: t.inputs.includes(x.id), onchange: e => { t.inputs = e.target.checked ? [...t.inputs, x.id] : t.inputs.filter(v => v !== x.id); queuePreview(); } }), x.label))),
+    t.fn === "tiers"
+      ? h("div", {}, t.tiers.map((x, j) => h("div", { class: "tier" }, "If below", h("input", { type: "text", inputmode: "decimal", "aria-label": "Limit", value: x.lt, oninput: e => { x.lt = e.target.value; queuePreview(); } }), "add", h("input", { type: "text", inputmode: "decimal", "aria-label": "Points", value: x.add, oninput: e => { x.add = e.target.value; queuePreview(); } }),
+          t.tiers.length > 1 ? h("button", { class: "linkb", onclick: () => { t.tiers.splice(j, 1); render(); queuePreview(); } }, "✕") : null)),
+        t.tiers.length < 6 ? h("button", { class: "linkb", onclick: () => { t.tiers.push({ lt: "", add: "" }); render(); } }, "+ Add a step") : null,
+        f("otherwise", "Otherwise add", "0"))
+      : h("div", { class: "grid2" }, f("coef", "Coefficient", "1.5"), f("offset", "Offset", "e.g. -1")),
+    h("details", {}, h("summary", {}, "Limits (optional)"), h("div", { class: "grid2" }, f("input_min", "Lowest input value", "e.g. 0"), f("cap", "Most points this term adds", "e.g. 4"), f("floor", "Fewest points this term adds", "e.g. 0"))));
+}
+async function saveHyp() {
+  let spec;
+  try { spec = specOf(hedit.d); } catch (e) { return toast(e.message); }
+  const name = hedit.d.name.trim();
+  if (!name) return toast("Give the hypothesis a name.");
+  hedit.busy = true; render();
+  const body = { name, description: hedit.d.description.trim(), spec, ...(Object.keys(hedit.d.anchors || {}).length ? { anchors: hedit.d.anchors } : {}) };
+  try {
+    const r = hedit.id ? await api("PATCH", "/api/hypotheses/" + encodeURIComponent(hedit.id), body) : await api("POST", "/api/hypotheses", body);
+    hedit.open = false; hedit.busy = false;
+    await reload(); toast(`${name} saved. Scores update now; the 8 built-in hypotheses are unchanged.`);
+    state.view = "hyps"; render();
+    return r;
+  } catch (e) { hedit.busy = false; render(); toast(e.message); }
+}
+async function deleteHyp() {
+  if (!hedit.id) return;
+  if (state.confirmHyp !== hedit.id) { state.confirmHyp = hedit.id; render(); return; }
+  state.confirmHyp = null; hedit.busy = true; render();
+  try { await api("DELETE", "/api/hypotheses/" + encodeURIComponent(hedit.id)); hedit.open = false; hedit.busy = false; await reload(); toast("Custom hypothesis deleted. Boards that used it keep working without it."); }
+  catch (e) { hedit.busy = false; render(); toast(e.message); }
+}
+function HypDialog() {
+  if (!hedit.open) return null;
+  const d = hedit.d;
+  return h("div", { class: "overlay", onclick: e => { if (e.target === e.currentTarget) closeHyp(); } },
+    h("div", { class: "dlg wide", role: "dialog", "aria-label": hedit.id ? "Edit custom hypothesis" : "New custom hypothesis" },
+      h("h3", {}, hedit.id ? "Edit custom hypothesis" : "New custom hypothesis"),
+      h("p", { class: "sub" }, "A hypothesis is a name and a scoring rule that gives each idea 1 to 10. It sits next to the 8 built-in ones, marked Custom. It never changes them or the built-in boards; use it by weighting it on a custom board."),
+      h("label", { class: "dlgl" }, "Name", h("input", { type: "text", maxlength: 60, value: d.name, oninput: e => { d.name = e.target.value; } })),
+      h("label", { class: "dlgl" }, "What it asks (optional)", h("input", { type: "text", maxlength: 500, value: d.description, oninput: e => { d.description = e.target.value; } })),
+      h("h4", {}, "Scoring rule"),
+      h("label", { class: "dlgl sm" }, "Start with", h("input", { type: "text", inputmode: "decimal", value: d.base, oninput: e => { d.base = e.target.value; queuePreview(); } })),
+      d.terms.map((t, i) => TermEditor(t, i)),
+      d.terms.length < 6 ? h("button", { class: "btn ghost sm", onclick: () => { d.terms.push(blankTerm()); render(); } }, "+ Add a term") : null,
+      h("p", { class: "fine" }, "Score = start + all terms, kept between 1 and 10. An idea with no value for any of the inputs is left unscored (never counted as 0)."),
+      h("h4", {}, "Preview on the latest run (nothing is saved yet)"),
+      h("div", { id: "hprev", class: "hprev" }, PreviewBody()),
+      h("div", { class: "dlga" },
+        hedit.id ? h("button", { class: "btn ghost danger", disabled: hedit.busy, onclick: deleteHyp }, state.confirmHyp === hedit.id ? "Click again to delete" : "Delete") : null,
+        h("span", { class: "grow" }),
+        h("button", { class: "btn ghost", onclick: closeHyp }, "Cancel"), h("button", { class: "btn", disabled: hedit.busy, onclick: saveHyp }, hedit.busy ? "Saving…" : "Save"))));
 }
 
 /* ---------- shell ---------- */
@@ -745,6 +896,7 @@ function render() {
   if (state.scrollSel) $(".node.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   state.scrollSel = false;
   const dlg = CrawlDialog(); if (dlg) root.append(dlg);
+  const hdlg = HypDialog(); if (hdlg) root.append(hdlg);
   if (state.toast) root.append(h("div", { class: "toast", role: "status" }, state.toast));
 }
 addEventListener("keydown", e => {
