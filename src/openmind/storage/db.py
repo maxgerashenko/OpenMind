@@ -17,7 +17,15 @@ from openmind.models import (
     SelectionPreset,
     SourceType,
 )
-from openmind.sources import SEED_ROWS, SEED_SQL, Source
+from openmind.sources import (
+    CRAWL_QUERY_KEY,
+    DEFAULT_CRAWL_QUERY,
+    SEED_ROWS,
+    SEED_SQL,
+    SETTINGS_SEED_ROWS,
+    SETTINGS_SEED_SQL,
+    Source,
+)
 from openmind.storage.d1 import D1Connection, D1Error
 from openmind.presets import BUILTIN_PRESETS, BUILTIN_PRESETS_BY_ID, evaluate_idea_with_preset
 
@@ -167,8 +175,15 @@ class Database:
                     config_json TEXT NOT NULL DEFAULT '{}',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
                 """
             )
+            for row in SETTINGS_SEED_ROWS:
+                conn.execute(SETTINGS_SEED_SQL, row)
             # Idempotent seed: never overwrites rows that were edited in the table.
             for row in SEED_ROWS:
                 conn.execute(SEED_SQL, row)
@@ -189,9 +204,22 @@ class Database:
             ).fetchall()
         return {r["source"]: {"signals": int(r["n"]), "last_crawled_at": r["last"]} for r in rows}
 
-    def latest_query(self) -> str | None:
-        runs = self.list_runs(limit=1)
-        return runs[0].query if runs else None
+    def get_setting(self, key: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
+    def get_crawl_query(self) -> str:
+        """The stored crawl query (settings table); falls back to the seed default."""
+        return (self.get_setting(CRAWL_QUERY_KEY) or "").strip() or DEFAULT_CRAWL_QUERY
 
     def save_run(self, run: DiscoveryRun) -> None:
         with self._connect() as conn:

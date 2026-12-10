@@ -26,7 +26,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     crawl_p = sub.add_parser("crawl", help="Crawl sources, save data, and validate ideas")
-    crawl_p.add_argument("query", help="Topic, niche, or pain-point query")
+    crawl_p.add_argument(
+        "query",
+        nargs="?",
+        default=None,
+        help="Topic, niche, or pain-point query (default: the crawl_query stored in the database)",
+    )
     crawl_p.add_argument(
         "--sources",
         nargs="+",
@@ -131,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         if preset is None:
             print(f"Unknown preset '{args.preset}'.", file=sys.stderr)
             return 1
+        query = (args.query or "").strip() or db.get_crawl_query()
+        print(f"Crawl query: {query}")
         db_sources = db.list_sources()
         by_id = {s.id: s for s in db_sources}
         source_ids = args.sources or [s.id for s in db_sources if s.enabled]
@@ -144,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         if rss_urls is None:
             rss_urls = by_id["rss"].config.get("rss_urls") if "rss" in by_id else None
         req = CrawlRequest(
-            query=args.query,
+            query=query,
             sources=[SourceType(s) for s in source_ids],
             subreddits=subreddits or ["SaaS", "Entrepreneur", "smallbusiness"],
             rss_urls=rss_urls or [],

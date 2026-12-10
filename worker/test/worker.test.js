@@ -26,7 +26,7 @@ test("loadSources joins sources with per-source signal counts", async () => {
     "FROM sources": [{ id: "hackernews", name: "Hacker News", description: "d", url: "u", enabled: 1 },
                      { id: "web", name: "DuckDuckGo", description: "d", url: "u", enabled: 0 }],
     "FROM signals": [{ source: "hackernews", n: 7, last: "2026-12-10T00:00:00Z" }],
-    "FROM runs": [{ query: "pain" }],
+    "FROM settings": [{ value: "pain" }],
   };
   const db = { prepare: sql => ({ all: async () => ({ results: tables[Object.keys(tables).find(k => sql.includes(k))] }) }) };
   const out = await loadSources(db);
