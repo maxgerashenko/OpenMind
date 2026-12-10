@@ -123,4 +123,6 @@ There are three ways to trigger a skill:
 - `.github/workflows/daily-crawl.yml` runs daily at 1:00 AM New York time (two UTC crons plus a time-zone gate): crawl and save to D1. Nothing is committed back to `main`.
 - `.github/workflows/pages.yml` deploys `docs/` on any push to `main` that changes it.
 
+**Reddit (official API).** Reddit is read through its OAuth API (app-only, read-only; no scraping). Register an app of type `script` at reddit.com/prefs/apps, then add repo secrets `REDDIT_CLIENT_ID` (the string under the app name) and `REDDIT_CLIENT_SECRET`, and optionally the repo variable `REDDIT_USERNAME` (used in the User-Agent Reddit asks for). Until both secrets exist, the Reddit source shows "Reddit is not connected" in its last-run status instead of failing silently.
+
 One-time setup: enable Pages (Settings > Pages > Source: GitHub Actions); add secrets `OPENMIND_D1_ACCOUNT_ID`, `OPENMIND_D1_DATABASE_ID`, `OPENMIND_D1_API_TOKEN`; optionally set the repo variable `OPENMIND_LLM_PROVIDER` (plus a Gemini/OpenAI key secret if not using `heuristic`). If `main` is branch-protected, allow GitHub Actions to push to it.
