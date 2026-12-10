@@ -141,6 +141,10 @@ def main(argv: list[str] | None = None) -> int:
         db_sources = db.list_sources()
         by_id = {s.id: s for s in db_sources}
         source_ids = args.sources or [s.id for s in db_sources if s.enabled]
+        known = {t.value for t in SourceType}
+        for sid in [i for i in source_ids if i not in known]:
+            print(f"Skipping source '{sid}': no crawler implemented for it yet.", file=sys.stderr)
+        source_ids = [i for i in source_ids if i in known]
         if not source_ids:
             print("No enabled sources in the `sources` table.", file=sys.stderr)
             return 1
