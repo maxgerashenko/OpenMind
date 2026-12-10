@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenMind: ranked business ideas</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>OpenMind</h1>
+  <p id="meta">Loading data…</p>
+</header>
+<main>
+  <section>
+    <h2>Score history</h2>
+    <p class="hint">Best and average idea score per crawl run, oldest to newest.</p>
+    <div id="chart"></div>
+  </section>
+  <section>
+    <h2>Ranked ideas</h2>
+    <div class="controls">
+      <label>Run
+        <select id="run"></select>
+      </label>
+      <label>Verdict
+        <select id="verdict">
+          <option value="">All</option>
+          <option value="selected">Selected</option>
+          <option value="validate_first">Validate first</option>
+          <option value="rejected">Rejected</option>
+        </select>
+      </label>
+      <label>Search <input id="q" type="search" placeholder="title, ICP, tag…"></label>
+    </div>
+    <div id="ideas"></div>
+  </section>
+</main>
+<footer>Static page generated from <a href="data/ideas.csv">data/ideas.csv</a>. No live database access.</footer>
+<script src="app.js"></script>
+</body>
+</html>

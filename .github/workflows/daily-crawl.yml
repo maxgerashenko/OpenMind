@@ -1,0 +1,65 @@
+name: Daily crawl and publish
+
+# Crawls, stores results in Cloudflare D1 (history = old + new), exports the full
+# history to docs/data/ideas.csv, commits it to main, then deploys GitHub Pages.
+#
+# NOTE: this bot commit straight to main is an intentional exception to the
+# "never commit directly to main" rule in AGENTS.md. It only ever touches
+# docs/data/ideas.csv (generated data, no secrets).
+
+on:
+  schedule:
+    - cron: "17 6 * * *"   # daily, 06:17 UTC
+  workflow_dispatch:
+    inputs:
+      query:
+        description: "Crawl query (defaults to repo variable OPENMIND_CRAWL_QUERY)"
+        required: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: daily-crawl
+  cancel-in-progress: false
+
+jobs:
+  crawl-export:
+    runs-on: ubuntu-latest
+    env:
+      OPENMIND_D1_ACCOUNT_ID: ${{ secrets.OPENMIND_D1_ACCOUNT_ID }}
+      OPENMIND_D1_DATABASE_ID: ${{ secrets.OPENMIND_D1_DATABASE_ID }}
+      OPENMIND_D1_API_TOKEN: ${{ secrets.OPENMIND_D1_API_TOKEN }}
+      OPENMIND_LLM_PROVIDER: ${{ vars.OPENMIND_LLM_PROVIDER || 'heuristic' }}
+      OPENMIND_GEMINI_API_KEY: ${{ secrets.OPENMIND_GEMINI_API_KEY }}
+      OPENMIND_OPENAI_API_KEY: ${{ secrets.OPENMIND_OPENAI_API_KEY }}
+      CRAWL_QUERY: ${{ inputs.query || vars.OPENMIND_CRAWL_QUERY || 'small business pain points' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - name: Crawl and save to D1
+        run: uv run openmind crawl "$CRAWL_QUERY"
+      - name: Export full history to CSV (fails if D1 is unreachable)
+        run: uv run openmind export-csv --require-d1
+      - name: Commit CSV to main
+        run: |
+          git config user.name "openmind-bot"
+          git config user.email "openmind-bot@users.noreply.github.com"
+          git add docs/data/ideas.csv
+          if git diff --cached --quiet; then echo "No data change."; exit 0; fi
+          git commit -m "chore(data): daily crawl export $(date -u +%F)"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+  deploy:
+    needs: crawl-export
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

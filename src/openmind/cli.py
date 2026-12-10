@@ -11,6 +11,7 @@ import uvicorn
 
 from openmind.config import get_settings
 from openmind.criteria import list_criteria
+from openmind.export import export_history_csv
 from openmind.models import CrawlRequest, SourceType
 from openmind.pipeline import run_discovery_pipeline
 from openmind.presets import evaluate_idea_with_preset
@@ -46,6 +47,16 @@ def build_parser() -> argparse.ArgumentParser:
     runs_p = sub.add_parser("runs", help="List saved discovery runs")
     runs_p.add_argument("--limit", type=int, default=20)
 
+    exp_p = sub.add_parser(
+        "export-csv", help="Export all saved ideas (full run history) to a CSV for the static site"
+    )
+    exp_p.add_argument("--out", type=Path, default=Path("docs/data/ideas.csv"))
+    exp_p.add_argument(
+        "--require-d1",
+        action="store_true",
+        help="Fail instead of exporting from the local SQLite fallback (use in CI)",
+    )
+
     sub.add_parser("criteria", help="Print all analytical criteria definitions")
     sub.add_parser("presets", help="List built-in and saved selection presets")
 
@@ -79,6 +90,19 @@ def main(argv: list[str] | None = None) -> int:
                 f"validate>={p.min_validate_score:.0f}"
             )
             print(f"  {p.description}")
+        return 0
+
+    if args.command == "export-csv":
+        if args.require_d1 and db.backend != "d1":
+            print("Cloudflare D1 is not configured or unreachable; refusing to export.", file=sys.stderr)
+            return 1
+        text, count = export_history_csv(db)
+        if count == 0:
+            print("No ideas found; refusing to overwrite the CSV with an empty export.", file=sys.stderr)
+            return 1
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text, encoding="utf-8")
+        print(f"Exported {count} ideas from {db.backend} to {args.out}")
         return 0
 
     if args.command == "runs":

@@ -114,3 +114,13 @@ There are three ways to trigger a skill:
     --preset bootstrapped_micro_saas
   ```
 
+
+## Static results site (GitHub Pages)
+
+`docs/` is a static site that reads `docs/data/ideas.csv` and shows ranked ideas plus score history across runs. There are no secrets and no live database calls in the page.
+
+- `uv run openmind export-csv [--out docs/data/ideas.csv] [--require-d1]` dumps every idea from every run (old + new) with its score and verdict. It refuses to write an empty file, and `--require-d1` refuses to export from the local SQLite fallback.
+- `.github/workflows/daily-crawl.yml` runs daily: crawl, save to D1, export the CSV, commit it to `main` as `openmind-bot`, then deploy Pages. This bot data commit is an intentional exception to the "no direct commits to main" rule; it only touches `docs/data/ideas.csv`.
+- `.github/workflows/pages.yml` deploys `docs/` on any push to `main` that changes it.
+
+One-time setup: enable Pages (Settings > Pages > Source: GitHub Actions); add secrets `OPENMIND_D1_ACCOUNT_ID`, `OPENMIND_D1_DATABASE_ID`, `OPENMIND_D1_API_TOKEN`; optionally set repo variables `OPENMIND_CRAWL_QUERY` and `OPENMIND_LLM_PROVIDER` (plus a Gemini/OpenAI key secret if not using `heuristic`). If `main` is branch-protected, allow GitHub Actions to push to it.
