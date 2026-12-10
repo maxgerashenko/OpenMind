@@ -1,10 +1,11 @@
 // JSON API over the OpenMind D1 database.
 // Everything except /api/health needs a Google sign-in from an allowed email (ALLOWED_EMAILS
 // secret, see auth.js). Writes: the `sources` table, canvas connections (`flow_edges`) and
-// custom boards (`presets`); see flow.js and worker/FLOW_API.md. All SQL is parameterized and
+// custom boards (`presets`), and "Run crawl" (crawl.js, GitHub workflow_dispatch); see flow.js and worker/FLOW_API.md. All SQL is parameterized and
 // CORS is limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
 import presetData from "./presets.json" with { type: "json" };
 import { authorize } from "./auth.js";
+import { CrawlError, getCrawlStatus, startCrawl } from "./crawl.js";
 import methodology from "./methodology.json" with { type: "json" };
 import {
   ApiError, createBoard, deleteBoard, getBoards, getFlow, getIdea, getResults, getSignals,
@@ -198,10 +199,11 @@ export default {
     const { pathname } = url;
     const noStore = { "Cache-Control": "private, no-store" };
     if (request.method !== "GET" && request.method !== "HEAD") {
-      const m = /^\/api\/(sources|boards|connections)(?:\/([^/]+))?$/.exec(pathname);
+      const m = /^\/api\/(sources|boards|connections|crawl)(?:\/([^/]+))?$/.exec(pathname);
       const method = request.method, id = m?.[2] ? decodeURIComponent(m[2]) : null;
       const allowed = m && (
         m[1] === "connections" ? !id && (method === "POST" || method === "DELETE")
+          : m[1] === "crawl" ? !id && method === "POST"
           : (method === "POST" && !id) || ((method === "PATCH" || method === "DELETE") && !!id));
       if (!allowed) return json({ error: "method not allowed" }, 405, { Allow: "GET, HEAD, POST, PATCH, DELETE, OPTIONS" });
       // Browser writes must come from the Pages origin; the bearer token is the real gate.
@@ -210,6 +212,11 @@ export default {
       if (!email) return json({ error: "sign in with an allowed Google account" }, 401);
       try {
         if (m[1] === "sources") return await writeSource(request, env, method, id, json);
+        if (m[1] === "crawl") {
+          let body = {};
+          try { body = await request.json(); } catch { /* no body = default query */ }
+          return json(await startCrawl(env, env.DB, body, email, fetchImpl), 202);
+        }
         let body = {};
         if (method !== "DELETE") {
           try { body = await request.json(); } catch { return json({ error: "invalid JSON" }, 400); }
@@ -223,7 +230,7 @@ export default {
         if (method === "PATCH") return json(await updateBoard(env.DB, id, body));
         return json(await deleteBoard(env.DB, id));
       } catch (e) {
-        if (e instanceof ApiError) return json({ error: e.message }, e.status);
+        if (e instanceof ApiError || e instanceof CrawlError) return json({ error: e.message }, e.status);
         console.error("D1 write failed", e);
         return json({ error: "database unavailable" }, 502);
       }
@@ -245,6 +252,7 @@ export default {
           "Cache-Control": "private, no-store",
         });
       }
+      if (pathname === "/api/crawl/status") return json(await getCrawlStatus(env, fetchImpl), 200, noStore);
       if (pathname === "/api/flow") return json({ ...(await getFlow(env.DB)), generated_at: new Date().toISOString() }, 200, noStore);
       if (pathname === "/api/boards") return json(await getBoards(env.DB), 200, noStore);
       if (pathname === "/api/results") return json({ ...(await getResults(env.DB, url.searchParams)), generated_at: new Date().toISOString() }, 200, noStore);
@@ -259,7 +267,7 @@ export default {
         });
       }
     } catch (e) {
-      if (e instanceof ApiError) return json({ error: e.message }, e.status);
+      if (e instanceof ApiError || e instanceof CrawlError) return json({ error: e.message }, e.status);
       console.error("D1 query failed", e);
       return json({ error: "database unavailable" }, 502);
     }

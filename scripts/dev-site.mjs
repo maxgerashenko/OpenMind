@@ -27,7 +27,16 @@ const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
 const { publicKey, privateKey } = await crypto.subtle.generateKey(
   { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
 const jwk = { ...(await crypto.subtle.exportKey("jwk", publicKey)), kid: "dev" };
-const fetchKeys = async () => new Response(JSON.stringify({ keys: [jwk] }));
+// Google keys plus a pretend GitHub: a dispatched crawl shows as "running" for 15 s, then finishes.
+let fakeRunStart = 0;
+const fetchKeys = async (url, init = {}) => {
+  if (String(url).startsWith("https://api.github.com/")) {
+    if (init.method === "POST") { fakeRunStart = Date.now(); return new Response(null, { status: 204 }); }
+    const running = Date.now() - fakeRunStart < 15000;
+    return new Response(JSON.stringify({ workflow_runs: [{ status: running ? "in_progress" : "completed", conclusion: running ? null : "success", event: "workflow_dispatch", html_url: "https://github.com/", created_at: new Date().toISOString(), updated_at: new Date().toISOString() }] }));
+  }
+  return new Response(JSON.stringify({ keys: [jwk] }));
+};
 async function token(email = EMAIL) {
   const head = b64({ alg: "RS256", kid: "dev" });
   const body = b64({ iss: "https://accounts.google.com", aud: CLIENT, email, email_verified: true, exp: Math.floor(Date.now() / 1000) + 3600 });
@@ -136,7 +145,7 @@ function seed(sqlite, bare) {
 const sqlite = new DatabaseSync(":memory:");
 sqlite.exec(readFileSync(new URL("../worker/test/schema.sql", import.meta.url), "utf8"));
 seed(sqlite, process.env.SEED === "bare");
-const env = { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: EMAIL, DB: d1(sqlite) };
+const env = { GITHUB_TOKEN: "dev", ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: EMAIL, DB: d1(sqlite) };
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
 createServer(async (req, res) => {
