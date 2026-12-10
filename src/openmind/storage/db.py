@@ -673,6 +673,10 @@ class Database:
             )
             if ev.failed_thresholds:
                 lines.append(f"- **Failed Preset Floors:** {', '.join(ev.failed_thresholds)}")
+            if ev.unscored_minimums:
+                lines.append(f"- **Minimums Not Checked (no score):** {', '.join(ev.unscored_minimums)}")
+            if ev.not_assessable:
+                lines.append(f"- **Not Assessable:** no data yet for {', '.join(ev.not_assessable)}")
             lines.append("- **Criterion Scores:**")
             for cs in idea.criterion_scores:
                 lines.append(f"  - `{cs.criterion_id}`: {cs.score:.1f}/10 — {cs.rationale}")

@@ -9,6 +9,7 @@ from openmind.models import (
 )
 from openmind.presets import (
     BUILTIN_PRESETS_BY_ID,
+    UNMEASURED_CRITERIA,
     evaluate_idea_with_preset,
     normalize_weights,
 )
@@ -110,3 +111,84 @@ def test_custom_preset_changes_ranking():
     ev_strict = evaluate_idea_with_preset(idea_quick, strict_custom)
     assert ev_strict.verdict == SelectionVerdict.REJECTED
     assert len(ev_strict.failed_thresholds) == 2
+
+
+def _idea_with_scores(scores: dict[str, float]) -> BusinessIdea:
+    idea = _sample_idea()
+    idea.criterion_scores = [
+        CriterionScore(criterion_id=cid, score=val, rationale="test") for cid, val in scores.items()
+    ]
+    return idea
+
+
+def test_measured_only_board_ignores_unmeasured_hypotheses():
+    preset = BUILTIN_PRESETS_BY_ID["measured_only"]
+    assert normalize_weights(preset.weights) == {
+        "pain_urgency": 0.40,
+        "market_demand": 0.25,
+        "willingness_to_pay": 0.35,
+    }
+    assert not set(normalize_weights(preset.weights)) & UNMEASURED_CRITERIA
+    base = {"pain_urgency": 8.0, "market_demand": 6.0, "willingness_to_pay": 7.0}
+    low = evaluate_idea_with_preset(_idea_with_scores({**base, "competition_moat": 1.0, "build_feasibility": 1.0}), preset)
+    high = evaluate_idea_with_preset(_idea_with_scores({**base, "competition_moat": 10.0, "build_feasibility": 10.0}), preset)
+    assert low.weighted_score == high.weighted_score == 71.5
+    assert low.verdict == SelectionVerdict.SELECTED
+
+
+def test_validate_bars_sit_above_the_heuristic_floor():
+    # Lowest score the heuristic can give each hypothesis (2026-12-10 audit).
+    floor = {
+        "pain_urgency": 5.0, "market_demand": 5.2, "willingness_to_pay": 4.8,
+        "competition_moat": 5.8, "distribution_access": 6.0, "build_feasibility": 6.8,
+        "time_to_revenue": 6.6, "retention_potential": 6.4,
+    }
+    for pid in ("bootstrapped_micro_saas", "quick_cashflow", "balanced_default"):
+        preset = BUILTIN_PRESETS_BY_ID[pid]
+        assert preset.min_validate_score == 62.0
+        ev = evaluate_idea_with_preset(_idea_with_scores(floor), preset)
+        assert ev.weighted_score < preset.min_validate_score
+        assert ev.verdict == SelectionVerdict.REJECTED
+
+
+def test_quick_cashflow_has_no_minimum_on_unmeasured_build_and_speed():
+    assert BUILTIN_PRESETS_BY_ID["quick_cashflow"].min_criterion_scores == {"distribution_access": 6.0}
+
+
+def test_venture_scale_is_not_assessable_while_competition_is_unmeasured(monkeypatch):
+    preset = BUILTIN_PRESETS_BY_ID["venture_scale"]
+    assert preset.min_criterion_scores["competition_moat"] == 6.5
+    strong = _sample_idea({c.id: 9.5 for c in ANALYTICAL_CRITERIA})
+    ev = evaluate_idea_with_preset(strong, preset)
+    assert ev.verdict == SelectionVerdict.NOT_ASSESSABLE
+    assert ev.not_assessable == ["competition_moat"]
+    assert ev.weighted_score == 95.0
+
+    # Once competition is measured the ordinary verdicts return.
+    import openmind.presets as presets_module
+
+    monkeypatch.setattr(presets_module, "UNMEASURED_CRITERIA", frozenset())
+    assert evaluate_idea_with_preset(strong, preset).verdict == SelectionVerdict.SELECTED
+
+
+def test_missing_score_is_unscored_not_failed_against_a_minimum():
+    preset = SelectionPreset(
+        id="needs_new",
+        name="Needs a hypothesis added later",
+        description="",
+        weights={"pain_urgency": 1.0},
+        min_criterion_scores={"willingness_to_pay": 6.0},
+        min_selected_score=70.0,
+        min_validate_score=55.0,
+    )
+    ev = evaluate_idea_with_preset(_idea_with_scores({"pain_urgency": 9.0}), preset)
+    assert ev.failed_thresholds == []
+    assert len(ev.unscored_minimums) == 1 and "not scored" in ev.unscored_minimums[0]
+    # Good enough to select on score, but an unchecked minimum caps it at validate first.
+    assert ev.weighted_score == 90.0
+    assert ev.verdict == SelectionVerdict.VALIDATE_FIRST
+
+    scored_low = evaluate_idea_with_preset(
+        _idea_with_scores({"pain_urgency": 9.0, "willingness_to_pay": 4.0}), preset
+    )
+    assert len(scored_low.failed_thresholds) == 1 and scored_low.unscored_minimums == []

@@ -89,7 +89,7 @@ test("evaluateBoard matches the existing evaluate port", () => {
     for (const vals of [[9, 8, 9, 7, 8, 9, 8, 7], [4, 5, 4, 5, 5, 5, 5, 5], [6.5, 7, 5.9, 6, 6, 7, 6.4, 6]]) {
       const map = Object.fromEntries(C.map((c, i) => [c, vals[i]]));
       const a = evaluate(map, p), b = evaluateBoard(map, p);
-      assert.deepEqual([b.score, b.verdict, b.failed.length], [a.score, a.verdict, a.failed.length]);
+      assert.deepEqual([b.score, b.verdict, b.failed.length, b.unscored.length, b.not_assessable], [a.score, a.verdict, a.failed.length, a.unscored.length, a.not_assessable]);
       assert.ok(Math.abs(b.breakdown.reduce((s, x) => s + x.points, 0) - b.score) < 0.1);
     }
   }
@@ -116,7 +116,7 @@ test("GET /api/flow returns the whole canvas graph", async () => {
   assert.deepEqual(pay.inputs, ["budget_words"]);
   assert.equal(pay.terms.find(t => t.input === "money_mentioned").connected, false);
   assert.equal(pay.avg_score, 6.5);
-  assert.equal(body.boards.length, 5);
+  assert.equal(body.boards.length, 6);
   const micro = body.boards.find(b => b.id === "bootstrapped_micro_saas");
   assert.deepEqual([micro.is_builtin, micro.weights_pct.willingness_to_pay, micro.latest.selected, micro.latest.top.title], [true, 20, 1, "Strong idea"]);
   const kinds = new Set(body.edges.map(e => e.kind));
@@ -195,7 +195,7 @@ test("boards: built-ins are read-only, custom copies can be rebalanced and remov
 
   assert.equal((await api(env, "DELETE", `/api/boards/${id}`)).status, 200);
   assert.equal((await api(env, "GET", `/api/results?board=${id}`)).status, 404);
-  assert.equal((await api(env, "GET", "/api/boards")).body.boards.length, 6);
+  assert.equal((await api(env, "GET", "/api/boards")).body.boards.length, 7);
 });
 
 test("GET /api/results: ranked ideas, score by crawl run, per-idea breakdown", async () => {
@@ -204,7 +204,8 @@ test("GET /api/results: ranked ideas, score by crawl run, per-idea breakdown", a
   assert.equal(body.board.id, "bootstrapped_micro_saas");
   assert.deepEqual(body.score_by_run.map(r => [r.run_id, r.ideas, r.best, r.avg]), [["run_1", 1, 60, 60], ["run_2", 2, 83.4, 64.9]]);
   assert.deepEqual(body.ideas.map(i => i.rank), [1, 2, 3]);
-  assert.deepEqual(body.summary, { ideas: 3, selected: 1, validate_first: 1, rejected: 1, top: { idea_id: "idea_hi", title: "Strong idea", score: 83.4 } });
+  // The idea scoring 60 is rejected now that the validate bar is 62 (was 55).
+  assert.deepEqual(body.summary, { ideas: 3, selected: 1, validate_first: 0, rejected: 2, not_assessable: 0, top: { idea_id: "idea_hi", title: "Strong idea", score: 83.4 } });
   const top = body.ideas[0];
   assert.deepEqual(top.tags, ["b2b"]);
   assert.deepEqual(top.breakdown.find(b => b.id === "willingness_to_pay"), { id: "willingness_to_pay", score: 9, weight: 0.2, weight_pct: 20, points: 18 });
@@ -222,7 +223,7 @@ test("GET /api/ideas/:id explains one idea", async () => {
   assert.deepEqual([pain.rationale, pain.inputs_used, pain.formula.startsWith("max(")], ["why pain_urgency", ["pain_words", "upvotes"], true]);
   assert.deepEqual(body.inputs, [{ id: "pain_words", label: "Pain words", unit: "distinct keywords", value: 2, detail: "frustrated, invoice" }]);
   assert.deepEqual(body.evidence.map(e => [e.signal_id, e.upvotes]), [["sig_a", 120]]);
-  assert.equal(body.on_boards.length, 5);
+  assert.equal(body.on_boards.length, 6);
   assert.equal((await api(env, "GET", "/api/ideas/missing")).status, 404);
   const old = (await api(env, "GET", "/api/ideas/idea_old")).body;
   assert.deepEqual([old.inputs_recorded, old.breakdown[0].inputs_used], [false, null]);
@@ -236,7 +237,7 @@ test("GET /api/stats and /api/signals", async () => {
   assert.deepEqual(stats.signals_by_source.map(s => [s.id, s.signals]), [["flippa", 0], ["hackernews", 1], ["microns", 1]]);
   assert.equal(stats.hypothesis_scores.find(h => h.id === "pain_urgency").avg, 6.5);
   assert.equal(stats.ideas_across_boards.length, 2);
-  assert.equal(Object.keys(stats.ideas_across_boards[0].boards).length, 5);
+  assert.equal(Object.keys(stats.ideas_across_boards[0].boards).length, 6);
   assert.equal(stats.score_by_run.venture_scale.length, 2);
   assert.deepEqual(stats.inputs.find(i => i.id === "reviews").signals_with_value, 0);
   assert.equal((await api(env, "GET", "/api/stats?run=all")).body.ideas_across_boards.length, 3);
@@ -247,4 +248,24 @@ test("GET /api/stats and /api/signals", async () => {
   assert.deepEqual([listing.kind, listing.inputs.revenue.value], ["listing", 2500]);
   assert.equal((await api(env, "GET", "/api/signals?limit=1")).body.signals.length, 1);
   assert.equal((await api(env, "GET", "/api/signals?input=bogus")).status, 400);
+});
+
+test("board changes of 2026-12-10: measured only, bars, minimums, not assessable, unscored", () => {
+  const P = presets.presets;
+  const all = v => Object.fromEntries(C.map(c => [c, v]));
+  // Measured only: pain 40, pay 35, demand 25 and nothing else.
+  const m = evaluateBoard({ ...all(1), pain_urgency: 8, market_demand: 6, willingness_to_pay: 7 }, P.measured_only);
+  assert.deepEqual([m.score, m.verdict], [71.5, "selected"]);
+  for (const id of ["bootstrapped_micro_saas", "quick_cashflow", "balanced_default"]) assert.equal(P[id].min_validate_score, 62);
+  assert.deepEqual(P.quick_cashflow.min_criterion_scores, { distribution_access: 6 });
+  // Venture-Scale keeps its competition minimum but gives no verdict while competition is unmeasured.
+  assert.equal(P.venture_scale.min_criterion_scores.competition_moat, 6.5);
+  const v = evaluateBoard(all(9.5), P.venture_scale);
+  assert.deepEqual([v.score, v.verdict, v.not_assessable], [95, "not_assessable", ["competition_moat"]]);
+  assert.equal(evaluate(all(9.5), P.venture_scale).verdict, "not_assessable");
+  // A minimum on a hypothesis with no score is unscored (not failed) and blocks "selected".
+  const board = { weights: { pain_urgency: 1 }, min_criterion_scores: { willingness_to_pay: 6 }, min_selected_score: 70, min_validate_score: 55 };
+  const u = evaluateBoard({ pain_urgency: 9 }, board);
+  assert.deepEqual([u.score, u.verdict, u.failed, u.unscored], [90, "validate_first", [], [{ id: "willingness_to_pay", min: 6 }]]);
+  assert.equal(evaluate({ pain_urgency: 9 }, board).verdict, "validate_first");
 });

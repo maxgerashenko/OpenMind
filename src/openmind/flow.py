@@ -197,7 +197,8 @@ CONSTANTS: list[dict[str, Any]] = [
     {"id": "budget_keywords", "label": "Budget keywords", "list": sorted(B2B_BUDGET_KEYWORDS),
      "note": "Signs that someone pays for a fix. They make the Budget words input."},
     {"id": "missing_score", "label": "Missing score", "value": "counts as 5",
-     "note": "A missing hypothesis score counts as 5 in the weighted score and as 0 for minimum checks."},
+     "note": "A missing hypothesis score counts as 5 in the weighted score. A minimum on it is not "
+             "checked (it is not failed), but the idea cannot be Selected until it is scored."},
     {"id": "scoring_mode", "label": "Scoring mode",
      "note": "Heuristic uses the formulas on each hypothesis. With an LLM configured, the rubric "
              "anchors are used instead and input connections do not change scores."},

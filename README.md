@@ -15,7 +15,7 @@ Python AI workflow pipeline to **crawl business pain points**, **save structured
 - **8-Dimension Analytical Criteria (`openmind.criteria`)**:
   - `pain_urgency`, `market_demand`, `willingness_to_pay`, `competition_moat`, `distribution_access`, `build_feasibility`, `time_to_revenue`, `retention_potential` — each with concrete evidence signals and 1–10 scoring anchors.
 - **Selection Presets from Criteria (`openmind.presets`)**:
-  - Built-in presets (`bootstrapped_micro_saas`, `b2b_high_ticket`, `quick_cashflow`, `venture_scale`, `balanced_default`) with custom weights, minimum criterion floor rules, and `SELECTED` / `VALIDATE_FIRST` / `REJECTED` verdicts.
+  - Built-in presets (`bootstrapped_micro_saas`, `b2b_high_ticket`, `quick_cashflow`, `venture_scale`, `measured_only`, `balanced_default`) with custom weights, minimum criterion floor rules, and `SELECTED` / `VALIDATE_FIRST` / `REJECTED` verdicts (`NOT_ASSESSABLE` when a preset depends on a criterion that has no data yet).
   - Create and save your own custom selection presets via Streamlit UI or FastAPI.
 - **LLM + Offline Heuristic Mode (`openmind.llm`)**:
   - Works out of the box in `heuristic` mode with zero API keys, or configure `gemini`, `openai`, or `ollama` in `.env`.
