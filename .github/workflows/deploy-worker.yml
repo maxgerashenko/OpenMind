@@ -1,0 +1,68 @@
+name: Deploy Worker
+
+# Deploys worker/ to Cloudflare on pushes to main, then records the Worker URL in
+# docs/config.js and redeploys the site. Needs repo secrets CLOUDFLARE_API_TOKEN
+# (Workers Scripts: Edit) and CLOUDFLARE_ACCOUNT_ID. The bot commit to main only
+# touches docs/config.js (intentional exception to the AGENTS.md main rule).
+
+on:
+  push:
+    branches: [main]
+    paths: ["worker/**", ".github/workflows/deploy-worker.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.cfg.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+        working-directory: worker
+      - run: npm test
+        working-directory: worker
+      - id: wrangler
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: deploy
+      - name: Record Worker URL in docs/config.js
+        id: cfg
+        env:
+          URL: ${{ steps.wrangler.outputs.deployment-url }}
+        run: |
+          echo "Deployed: $URL"
+          [[ "$URL" =~ ^https://[A-Za-z0-9.-]+$ ]] || { echo "Unexpected URL"; exit 1; }
+          printf '// Public URL of the deployed Worker (written by deploy-worker.yml). Empty = CSV only.\nwindow.OPENMIND_API_URL = "%s";\n' "$URL" > docs/config.js
+          if git diff --quiet docs/config.js; then echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git config user.name "openmind-bot"
+          git config user.email "openmind-bot@users.noreply.github.com"
+          git add docs/config.js
+          git commit -m "chore: set Worker API URL"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  pages:
+    needs: deploy
+    if: needs.deploy.outputs.changed == 'true'
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

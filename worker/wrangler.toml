@@ -1,0 +1,14 @@
+name = "openmind-api"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Read-only JSON API over the OpenMind D1 database. The D1 binding means no
+# Cloudflare API token is ever exposed to the browser.
+[[d1_databases]]
+binding = "DB"
+database_name = "openmind"
+database_id = "b1d798bf-d53e-4d21-b238-eb18e781f604"
+
+[vars]
+# Only this origin gets CORS access (GitHub Pages origin, no path).
+ALLOWED_ORIGIN = "https://maxgerashenko.github.io"
