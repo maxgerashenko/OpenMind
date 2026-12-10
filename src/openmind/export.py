@@ -82,3 +82,27 @@ def export_history_csv(db: Database) -> tuple[str, int]:
     writer.writeheader()
     writer.writerows(rows)
     return buf.getvalue(), len(rows)
+
+
+def sources_payload(db: Database) -> dict:
+    """Sources table plus per-source signal counts and the latest crawl query (public info only)."""
+    stats = db.source_stats()
+    return {
+        "query": db.latest_query(),
+        "sources": [
+            {
+                "id": s.id,
+                "name": s.name,
+                "description": s.description,
+                "url": s.url,
+                "enabled": s.enabled,
+                "signals": stats.get(s.id, {}).get("signals", 0),
+                "last_crawled_at": stats.get(s.id, {}).get("last_crawled_at"),
+            }
+            for s in db.list_sources()
+        ],
+    }
+
+
+def export_sources_json(db: Database) -> str:
+    return json.dumps(sources_payload(db), indent=2) + "\n"

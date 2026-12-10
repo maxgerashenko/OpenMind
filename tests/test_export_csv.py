@@ -42,3 +42,34 @@ def test_cli_refuses_empty_and_non_d1(tmp_path, monkeypatch):
     out = tmp_path / "ideas.csv"
     assert main(["export-csv", "--out", str(out)]) == 1 and not out.exists()
     assert main(["export-csv", "--out", str(out), "--require-d1"]) == 1
+
+
+def test_sources_table_seeded_and_exported(tmp_path):
+    from openmind.export import sources_payload
+    from openmind.models import RawSignal
+
+    db = Database(tmp_path / "s.db")
+    Database(tmp_path / "s.db")  # re-init must be idempotent
+    assert {s.id for s in db.list_sources()} == {"hackernews", "reddit", "web", "rss"}
+    assert [s.id for s in db.list_sources(enabled_only=True)] == ["hackernews", "reddit"]
+    _seed(db, "r1", "my query")
+    db.save_signals("r1", [RawSignal(source=SourceType.HACKER_NEWS, external_id="1", title="t", url="https://x")])
+    payload = sources_payload(db)
+    assert payload["query"] == "my query"
+    hn = next(s for s in payload["sources"] if s["id"] == "hackernews")
+    assert hn["signals"] == 1 and hn["enabled"] is True
+
+
+def test_crawl_uses_enabled_sources_from_table(tmp_path, monkeypatch):
+    import openmind.cli as cli
+
+    monkeypatch.setenv("OPENMIND_DB_PATH", str(tmp_path / "c.db"))
+    seen = {}
+
+    async def fake_pipeline(req, db, settings=None, **kw):
+        seen["sources"] = [s.value for s in req.sources]
+        return DiscoveryRun(query=req.query, sources=req.sources, preset_id=req.preset_id)
+
+    monkeypatch.setattr(cli, "run_discovery_pipeline", fake_pipeline)
+    assert main(["crawl", "some query"]) == 0
+    assert seen["sources"] == ["hackernews", "reddit"]

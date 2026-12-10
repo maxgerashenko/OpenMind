@@ -10,3 +10,7 @@ Automatic: `.github/workflows/deploy-worker.yml` deploys on pushes to `main` tha
 If your Pages origin differs from `https://maxgerashenko.github.io`, edit `ALLOWED_ORIGIN` in `wrangler.toml`.
 
 Tests: `npm test`.
+
+## Sources endpoint
+
+`GET /api/sources` returns the rows of the `sources` table with per-source signal counts and the latest crawl query. After changing the Worker, redeploy it via the Cloudflare MCP/dashboard or the `deploy-worker.yml` workflow. The `sources` table is created and seeded automatically by `Database` (idempotent), or apply the `CREATE TABLE IF NOT EXISTS sources ...` from `src/openmind/storage/db.py` by hand.

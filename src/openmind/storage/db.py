@@ -17,6 +17,7 @@ from openmind.models import (
     SelectionPreset,
     SourceType,
 )
+from openmind.sources import SEED_ROWS, SEED_SQL, Source
 from openmind.storage.d1 import D1Connection, D1Error
 from openmind.presets import BUILTIN_PRESETS, BUILTIN_PRESETS_BY_ID, evaluate_idea_with_preset
 
@@ -156,8 +157,41 @@ class Database:
                     min_validate_score REAL NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS sources (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    url TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    config_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
+            # Idempotent seed: never overwrites rows that were edited in the table.
+            for row in SEED_ROWS:
+                conn.execute(SEED_SQL, row)
+
+    def list_sources(self, enabled_only: bool = False) -> list[Source]:
+        sql = "SELECT * FROM sources"
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        with self._connect() as conn:
+            rows = conn.execute(sql + " ORDER BY created_at, id").fetchall()
+        return [Source.from_row(r) for r in rows]
+
+    def source_stats(self) -> dict[str, dict[str, Any]]:
+        """Per-source signal counts and last crawl time, straight from the signals table."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT source, COUNT(*) AS n, MAX(crawled_at) AS last FROM signals GROUP BY source"
+            ).fetchall()
+        return {r["source"]: {"signals": int(r["n"]), "last_crawled_at": r["last"]} for r in rows}
+
+    def latest_query(self) -> str | None:
+        runs = self.list_runs(limit=1)
+        return runs[0].query if runs else None
 
     def save_run(self, run: DiscoveryRun) -> None:
         with self._connect() as conn:
