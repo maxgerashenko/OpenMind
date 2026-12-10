@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from openmind.agents.analyzer import B2B_BUDGET_KEYWORDS, PAIN_KEYWORDS
 from openmind.criteria import ANALYTICAL_CRITERIA
 from openmind.presets import BUILTIN_PRESETS
 
@@ -11,6 +12,38 @@ OUT = ROOT / "worker" / "src" / "presets.json"
 METHODOLOGY_OUTS = [
     ROOT / "worker" / "src" / "methodology.json",
     ROOT / "docs" / "data" / "methodology.json",
+]
+
+
+# Inputs behind each criterion in the heuristic (no-LLM) scorer in
+# openmind/agents/analyzer.py. A test requires one entry per criterion.
+HEURISTIC_INPUTS = {
+    "pain_urgency": "Pain-keyword hits in the linked posts, plus the extracted pain point's severity (itself driven by keyword hits, upvotes and comments). Base 5.0 + 0.5 per keyword.",
+    "market_demand": "Average upvotes + comments of the linked posts. Base 5.2, +0.04 per point of average engagement (max +4).",
+    "willingness_to_pay": "Budget/B2B keyword hits (team, agency, invoice, subscription, ...) in the linked posts. Base 4.8, +0.75 per hit (max +4.2).",
+    "competition_moat": "Words like 'legacy' or 'overpriced' in the posts. Base 5.5, +1.2 if present, otherwise +0.3.",
+    "distribution_access": "Whether the linked posts come from an identifiable community (subreddit, forum). Base 6.0, +1.5 if any do.",
+    "build_feasibility": "Fixed 7.4, -0.6 if the posts mention 'enterprise'. Not measured from the data.",
+    "time_to_revenue": "Budget/B2B keyword hits. Base 6.6, +0.8 if at least 2 hits.",
+    "retention_potential": "Words like 'workflow' or 'reporting' in the posts. Base 6.2, +1.2 if present, otherwise +0.2.",
+}
+
+SIGNAL_FIELDS = [
+    ["source", "Where the post came from (Hacker News, Reddit, web, ...). Only enabled sources on the Sources tab are crawled."],
+    ["community", "Subreddit or forum name. Feeds distribution_access."],
+    ["title", "Post title. Read for pain and budget keywords."],
+    ["body", "Post text (first 400 characters are sent to the LLM). Read for keywords."],
+    ["engagement_score", "Upvotes/points. Feeds pain severity and market_demand."],
+    ["comment_count", "Number of comments. Feeds pain severity and market_demand."],
+    ["url", "Link back to the post, kept as the idea's evidence."],
+]
+
+PIPELINE = [
+    "Crawl: the sources on the Sources tab are searched for the crawl query. Each hit is saved as a raw signal before anything else runs.",
+    "Pain points: the most painful, most-engaged signals are grouped into pain points (by an LLM, or by the keyword heuristic if no LLM is available).",
+    "Ideas: each pain point becomes a business idea that stays linked to the signals that support it (their URLs show as Sources on each idea).",
+    "Criterion scores: each idea gets 1-10 on all 8 criteria, from the linked signals (by an LLM using the rubric, or by the heuristic below).",
+    "Preset: the weights and minimums of the run's preset turn those 8 scores into the 0-100 score and the verdict you see on the Ideas tab.",
 ]
 
 
@@ -27,6 +60,7 @@ def build_methodology() -> dict:
                 "scoring_anchors": c.scoring_anchors,
                 "default_weight": c.default_weight,
                 "is_killer_risk": c.is_killer_risk,
+                "heuristic_input": HEURISTIC_INPUTS[c.id],
             }
             for c in ANALYTICAL_CRITERIA
         ],
@@ -43,6 +77,10 @@ def build_methodology() -> dict:
             }
             for p in BUILTIN_PRESETS
         ],
+        "pipeline": PIPELINE,
+        "signal_fields": SIGNAL_FIELDS,
+        "pain_keywords": sorted(PAIN_KEYWORDS),
+        "budget_keywords": sorted(B2B_BUDGET_KEYWORDS),
         "scoring": [
             "Each idea gets a 1-10 score per criterion (anchors below). A missing score counts as 5 for the weighted score and 0 for minimum checks.",
             "Preset weights are normalized to sum to 1. Weighted score = sum(criterion score x weight) x 10, so it ranges 0-100.",

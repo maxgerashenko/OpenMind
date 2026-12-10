@@ -177,6 +177,12 @@ async function loadMethodology() {
 async function renderMethodology() {
   try {
     const m = await loadMethodology();
+    $("method-pipeline").textContent = "";
+    $("method-pipeline").append(el("ol", {}, ...m.pipeline.map(t => el("li", { textContent: t }))));
+    const inp = $("method-inputs"); inp.textContent = "";
+    inp.append(el("ul", {}, ...m.signal_fields.map(([k, v]) => el("li", {}, el("strong", { textContent: k + ": " }), v))));
+    inp.append(el("p", { className: "hint", textContent: "Pain keywords (heuristic): " + m.pain_keywords.join(", ") }));
+    inp.append(el("p", { className: "hint", textContent: "Budget keywords (heuristic): " + m.budget_keywords.join(", ") }));
     const sc = $("method-scoring"); sc.textContent = "";
     sc.append(el("ol", {}, ...m.scoring.map(t => el("li", { textContent: t }))));
     const cr = $("method-criteria"); cr.textContent = "";
@@ -186,7 +192,8 @@ async function renderMethodology() {
       const signals = el("ul", {}, ...c.evidence_signals.map(t => el("li", { textContent: t })));
       const d = el("details", {}, el("summary", { textContent: "Evidence and scoring anchors" }),
         el("p", {}, el("strong", { textContent: "Look for" })), signals,
-        el("p", {}, el("strong", { textContent: "Score anchors" })), anchors);
+        el("p", {}, el("strong", { textContent: "Score anchors" })), anchors,
+        el("p", {}, el("strong", { textContent: "Heuristic input (no-LLM mode): " }), c.heuristic_input));
       cr.append(el("div", { className: "card" },
         el("div", { className: "row" }, el("h3", { textContent: c.name }),
           el("span", { className: "score", textContent: `default weight ${Math.round(c.default_weight * 100)}%` })),

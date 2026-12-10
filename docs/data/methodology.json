@@ -1,4 +1,26 @@
 {
+  "budget_keywords": [
+    "accounting",
+    "agency",
+    "b2b",
+    "client",
+    "clients",
+    "compliance",
+    "crm",
+    "enterprise",
+    "erp",
+    "hubspot",
+    "invoice",
+    "pay",
+    "paying",
+    "revenue",
+    "saas",
+    "shopify",
+    "slack",
+    "subscription",
+    "team",
+    "workflow"
+  ],
   "criteria": [
     {
       "category": "market",
@@ -9,6 +31,7 @@
         "Active hacking together of spreadsheets, scripts, or manual workarounds",
         "Explicit frustration, wasted hours, revenue loss, or compliance risk"
       ],
+      "heuristic_input": "Pain-keyword hits in the linked posts, plus the extracted pain point's severity (itself driven by keyword hits, upvotes and comments). Base 5.0 + 0.5 per keyword.",
       "id": "pain_urgency",
       "is_killer_risk": true,
       "name": "Pain Urgency & Frequency",
@@ -28,6 +51,7 @@
         "Growing ecosystem, regulatory shift, or new workflow creating fresh demand",
         "Clear niche with thousands of identifiable buyers"
       ],
+      "heuristic_input": "Average upvotes + comments of the linked posts. Base 5.2, +0.04 per point of average engagement (max +4).",
       "id": "market_demand",
       "is_killer_risk": false,
       "name": "Market Size & Demand Momentum",
@@ -47,6 +71,7 @@
         "Clear ROI (saves payroll hours, prevents churn, or generates leads/revenue)",
         "B2B or prosumer buyer with credit-card purchasing power"
       ],
+      "heuristic_input": "Budget/B2B keyword hits (team, agency, invoice, subscription, ...) in the linked posts. Base 4.8, +0.75 per hit (max +4.2).",
       "id": "willingness_to_pay",
       "is_killer_risk": true,
       "name": "Willingness to Pay & Budget",
@@ -66,6 +91,7 @@
         "Underserved vertical or workflow integration gap",
         "Potential for workflow lock-in, proprietary data, or network effects"
       ],
+      "heuristic_input": "Words like 'legacy' or 'overpriced' in the posts. Base 5.5, +1.2 if present, otherwise +0.3.",
       "id": "competition_moat",
       "is_killer_risk": false,
       "name": "Competitive Gap & Defensibility",
@@ -85,6 +111,7 @@
         "High-intent search keywords or clear outbound trigger events",
         "Platform marketplace (Shopify, Slack, Chrome, HubSpot) distribution wedge"
       ],
+      "heuristic_input": "Whether the linked posts come from an identifiable community (subreddit, forum). Base 6.0, +1.5 if any do.",
       "id": "distribution_access",
       "is_killer_risk": false,
       "name": "Distribution & ICP Reachability",
@@ -104,6 +131,7 @@
         "Low dependence on fragile scraping or single-vendor API policy risk",
         "Narrow MVP workflow that still delivers core value"
       ],
+      "heuristic_input": "Fixed 7.4, -0.6 if the posts mention 'enterprise'. Not measured from the data.",
       "id": "build_feasibility",
       "is_killer_risk": false,
       "name": "MVP Build Feasibility & Speed",
@@ -123,6 +151,7 @@
         "Problem causes immediate pain this week rather than annual planning",
         "Pre-sellable via concierge MVP or paid pilot"
       ],
+      "heuristic_input": "Budget/B2B keyword hits. Base 6.6, +0.8 if at least 2 hits.",
       "id": "time_to_revenue",
       "is_killer_risk": false,
       "name": "Time to First Dollar",
@@ -142,6 +171,7 @@
         "Historical data accumulation or team collaboration increases switching cost",
         "Natural seat, usage, or tier expansion over time"
       ],
+      "heuristic_input": "Words like 'workflow' or 'reporting' in the posts. Base 6.2, +1.2 if present, otherwise +0.2.",
       "id": "retention_potential",
       "is_killer_risk": false,
       "name": "Retention & Expansion Potential",
@@ -152,6 +182,40 @@
         "9-10": "Mission-critical daily system of record with expansion revenue."
       }
     }
+  ],
+  "pain_keywords": [
+    "alternative",
+    "automate",
+    "automation",
+    "billing",
+    "broken",
+    "clunky",
+    "compliance",
+    "excel",
+    "expensive",
+    "frustrated",
+    "frustrating",
+    "hate",
+    "hours",
+    "invoice",
+    "manual",
+    "manually",
+    "onboarding",
+    "overpriced",
+    "pain",
+    "painful",
+    "reporting",
+    "slow",
+    "spreadsheet",
+    "wasting",
+    "wish"
+  ],
+  "pipeline": [
+    "Crawl: the sources on the Sources tab are searched for the crawl query. Each hit is saved as a raw signal before anything else runs.",
+    "Pain points: the most painful, most-engaged signals are grouped into pain points (by an LLM, or by the keyword heuristic if no LLM is available).",
+    "Ideas: each pain point becomes a business idea that stays linked to the signals that support it (their URLs show as Sources on each idea).",
+    "Criterion scores: each idea gets 1-10 on all 8 criteria, from the linked signals (by an LLM using the rubric, or by the heuristic below).",
+    "Preset: the weights and minimums of the run's preset turn those 8 scores into the 0-100 score and the verdict you see on the Ideas tab."
   ],
   "presets": [
     {
@@ -276,5 +340,35 @@
     "Selected: weighted score >= the selected threshold and no failed minimums.",
     "Validate first: weighted score >= the validate threshold and at most one failed minimum.",
     "Rejected: everything else."
+  ],
+  "signal_fields": [
+    [
+      "source",
+      "Where the post came from (Hacker News, Reddit, web, ...). Only enabled sources on the Sources tab are crawled."
+    ],
+    [
+      "community",
+      "Subreddit or forum name. Feeds distribution_access."
+    ],
+    [
+      "title",
+      "Post title. Read for pain and budget keywords."
+    ],
+    [
+      "body",
+      "Post text (first 400 characters are sent to the LLM). Read for keywords."
+    ],
+    [
+      "engagement_score",
+      "Upvotes/points. Feeds pain severity and market_demand."
+    ],
+    [
+      "comment_count",
+      "Number of comments. Feeds pain severity and market_demand."
+    ],
+    [
+      "url",
+      "Link back to the post, kept as the idea's evidence."
+    ]
   ]
 }
