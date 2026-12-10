@@ -4,6 +4,7 @@
 // CORS is limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
 import presetData from "./presets.json" with { type: "json" };
 import { authorize } from "./auth.js";
+import methodology from "./methodology.json" with { type: "json" };
 
 const FALLBACK_PRESET = "bootstrapped_micro_saas";
 
@@ -210,6 +211,9 @@ export default {
         return json({ can_edit: !!email, email }, 200, { "Cache-Control": "no-store" });
       }
       if (pathname === "/api/health") return json({ ok: true });
+      if (pathname === "/api/methodology") {
+        return json(methodology, 200, { "Cache-Control": "public, max-age=300" });
+      }
       if (pathname === "/api/sources") {
         return json({ ...(await loadSources(env.DB)), generated_at: new Date().toISOString() }, 200, {
           "Cache-Control": "public, max-age=60",

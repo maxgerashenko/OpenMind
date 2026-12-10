@@ -261,8 +261,84 @@ async function edit(method, id, body) {
   renderSources();
 }
 
+async function loadMethodology() {
+  try {
+    if (!API_URL) throw new Error("no API configured");
+    const resp = await fetch(API_URL + "/api/methodology", { signal: AbortSignal.timeout(8000) });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    return await resp.json();
+  } catch (e) {
+    const resp = await fetch("data/methodology.json", { cache: "no-cache" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    return await resp.json();
+  }
+}
+
+async function renderMethodology() {
+  try {
+    const m = await loadMethodology();
+    $("method-pipeline").textContent = "";
+    $("method-pipeline").append(el("ol", {}, ...m.pipeline.map(t => el("li", { textContent: t }))));
+    const inp = $("method-inputs"); inp.textContent = "";
+    inp.append(el("ul", {}, ...m.signal_fields.map(([k, v]) => el("li", {}, el("strong", { textContent: k + ": " }), v))));
+    inp.append(el("p", { className: "hint", textContent: "Pain keywords (heuristic): " + m.pain_keywords.join(", ") }));
+    inp.append(el("p", { className: "hint", textContent: "Budget keywords (heuristic): " + m.budget_keywords.join(", ") }));
+    const sc = $("method-scoring"); sc.textContent = "";
+    sc.append(el("ol", {}, ...m.scoring.map(t => el("li", { textContent: t }))));
+    const cr = $("method-criteria"); cr.textContent = "";
+    for (const c of m.criteria) {
+      const anchors = el("ul");
+      Object.entries(c.scoring_anchors).forEach(([k, v]) => anchors.append(el("li", {}, el("strong", { textContent: k + ": " }), v)));
+      const signals = el("ul", {}, ...c.evidence_signals.map(t => el("li", { textContent: t })));
+      const d = el("details", {}, el("summary", { textContent: "Evidence and scoring anchors" }),
+        el("p", {}, el("strong", { textContent: "Look for" })), signals,
+        el("p", {}, el("strong", { textContent: "Score anchors" })), anchors,
+        el("p", {}, el("strong", { textContent: "Heuristic input (no-LLM mode): " }), c.heuristic_input));
+      cr.append(el("div", { className: "card" },
+        el("div", { className: "row" }, el("h3", { textContent: c.name }),
+          el("span", { className: "score", textContent: `default weight ${Math.round(c.default_weight * 100)}%` })),
+        el("p", { className: "tags", textContent: c.category + (c.is_killer_risk ? " · killer risk" : "") }),
+        el("p", { textContent: c.description }), d));
+    }
+    const names = Object.fromEntries(m.criteria.map(c => [c.id, c.name]));
+    const pr = $("method-presets"); pr.textContent = "";
+    for (const p of m.presets) {
+      const total = Object.values(p.weights).reduce((a, b) => a + b, 0) || 1;
+      const table = el("table", { className: "weights" },
+        el("tr", {}, el("th", { textContent: "Criterion" }), el("th", { textContent: "Weight" }), el("th", { textContent: "Minimum score" })));
+      for (const id of Object.keys(names)) {
+        const w = p.weights[id] || 0, min = p.min_criterion_scores[id];
+        table.append(el("tr", {}, el("td", { textContent: names[id] }),
+          el("td", { textContent: Math.round(w / total * 100) + "%" }),
+          el("td", { textContent: min === undefined ? "-" : String(min) })));
+      }
+      pr.append(el("div", { className: "card" },
+        el("div", { className: "row" }, el("h3", { textContent: p.name }),
+          el("span", { className: "score", textContent: `selected ≥ ${p.min_selected_score}, validate ≥ ${p.min_validate_score}` })),
+        el("p", { className: "tags", textContent: "For: " + p.target_builder }),
+        el("p", { textContent: p.description }), table));
+    }
+  } catch (e) {
+    $("method-scoring").textContent = "Could not load methodology: " + e.message;
+  }
+}
+
+const TABS = ["sources", "hypotheses", "ideas"];
+function showTab() {
+  const name = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "ideas";
+  TABS.forEach(t => { $("tab-" + t).hidden = t !== name; });
+  document.querySelectorAll(".tabs a").forEach(a => {
+    const on = a.dataset.tab === name;
+    a.classList.toggle("active", on);
+    a.setAttribute("aria-selected", String(on));
+  });
+}
+window.addEventListener("hashchange", showTab);
+showTab();
+
 async function main() {
   renderSources();
+  renderMethodology();
   initAuth();
   let source = "live";
   try {

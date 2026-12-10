@@ -9,7 +9,11 @@ name: Daily crawl and publish
 
 on:
   schedule:
-    - cron: "17 6 * * *"   # daily, 06:17 UTC
+    # 1:00 AM America/New_York all year. GitHub cron is UTC only, so run at both
+    # 05:00 UTC (EDT) and 06:00 UTC (EST); the `gate` job lets only the one that
+    # lands in New York hour 1 proceed. Scheduled runs can start a few minutes late.
+    - cron: "0 5 * * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
     inputs:
       query:
@@ -26,7 +30,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        run: |
+          hour=$(TZ=America/New_York date +%H)
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$hour" = "01" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "New York hour is $hour, not 01; skipping this scheduled trigger."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   crawl-export:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     env:
       OPENMIND_D1_ACCOUNT_ID: ${{ secrets.OPENMIND_D1_ACCOUNT_ID }}
@@ -58,6 +79,7 @@ jobs:
 
   deploy:
     needs: crawl-export
+    if: needs.crawl-export.result == 'success'
     uses: ./.github/workflows/pages.yml
     permissions:
       contents: read
