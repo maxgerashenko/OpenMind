@@ -139,6 +139,97 @@ async function loadSources() {
   }
 }
 
+// ---- Google sign-in (editing sources). Reads stay public; the Worker checks the token + allowlist. ----
+const CLIENT_ID = window.OPENMIND_GOOGLE_CLIENT_ID || "";
+let idToken = sessionStorage.getItem("om_id_token") || "";
+let canEdit = false;
+
+async function api(method, path, body) {
+  const resp = await fetch(API_URL + path, {
+    method,
+    headers: { Authorization: "Bearer " + idToken, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (resp.status === 401) signOut();
+  if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+  return data;
+}
+
+function signOut() {
+  idToken = ""; canEdit = false;
+  sessionStorage.removeItem("om_id_token");
+  if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
+  renderAuth(); renderSources();
+}
+
+async function refreshAuth() {
+  canEdit = false;
+  if (idToken && API_URL) {
+    try {
+      const resp = await fetch(API_URL + "/api/me", { headers: { Authorization: "Bearer " + idToken } });
+      canEdit = resp.ok && (await resp.json()).can_edit === true;
+      if (!canEdit) { idToken = ""; sessionStorage.removeItem("om_id_token"); }
+    } catch { /* offline: stay read-only */ }
+  }
+  renderAuth(); renderSources();
+}
+
+function renderAuth() {
+  const box = $("auth");
+  if (!box || !CLIENT_ID || !API_URL) return;
+  box.textContent = "";
+  if (canEdit) {
+    box.append(el("span", { className: "hint", textContent: "Signed in, editing enabled " }),
+      el("button", { textContent: "Sign out", onclick: signOut }));
+  } else if (window.google?.accounts?.id) {
+    const slot = el("span");
+    box.append(slot);
+    google.accounts.id.renderButton(slot, { type: "standard", size: "medium", text: "signin_with" });
+    if (idToken === "" && sessionStorage.getItem("om_denied")) box.append(el("span", { className: "hint", textContent: " That account is not allowed to edit." }));
+  }
+}
+
+function initAuth() {
+  if (!CLIENT_ID || !API_URL) return;
+  const s = document.createElement("script");
+  s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+  s.onload = () => {
+    google.accounts.id.initialize({
+      client_id: CLIENT_ID,
+      callback: async resp => {
+        idToken = resp.credential;
+        sessionStorage.setItem("om_id_token", idToken);
+        sessionStorage.removeItem("om_denied");
+        await refreshAuth();
+        if (!canEdit) { sessionStorage.setItem("om_denied", "1"); renderAuth(); }
+      },
+    });
+    refreshAuth();
+  };
+  document.head.append(s);
+}
+
+function sourceForm() {
+  const f = {
+    id: el("input", { placeholder: "id (a-z, 0-9, -)", required: true, pattern: "[a-z0-9][a-z0-9_-]{1,39}" }),
+    name: el("input", { placeholder: "Name", required: true, maxLength: 80 }),
+    url: el("input", { placeholder: "https://…", type: "url" }),
+    description: el("input", { placeholder: "Description", maxLength: 500 }),
+  };
+  const msg = el("span", { className: "hint" });
+  const form = el("form", { className: "controls" }, f.id, f.name, f.url, f.description,
+    el("button", { type: "submit", textContent: "Add source" }), msg);
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    try {
+      await api("POST", "/api/sources", { id: f.id.value, name: f.name.value, url: f.url.value, description: f.description.value });
+      renderSources();
+    } catch (e) { msg.textContent = e.message; }
+  });
+  return form;
+}
+
 async function renderSources() {
   const box = $("sources");
   try {
@@ -147,6 +238,7 @@ async function renderSources() {
       ? `Current crawl query: "${data.query}". Signals are the raw posts and pages collected so far.`
       : "Where the crawler looks for pain points.";
     box.textContent = "";
+    if (canEdit) box.append(sourceForm());
     for (const s of data.sources) {
       const link = safeUrl(s.url);
       box.append(el("div", { className: "card" },
@@ -154,15 +246,24 @@ async function renderSources() {
           link ? el("h3", {}, el("a", { href: link, textContent: s.name, rel: "noopener noreferrer" })) : el("h3", { textContent: s.name }),
           el("span", { className: "score", textContent: `${s.signals} signals` })),
         el("span", { className: "badge " + (s.enabled ? "selected" : "rejected"), textContent: s.enabled ? "in use" : "not in use" }),
-        el("p", { textContent: s.description })));
+        el("p", { textContent: s.description }),
+        canEdit ? el("div", { className: "controls" },
+          el("button", { textContent: s.enabled ? "Disable" : "Enable", onclick: () => edit("PATCH", s.id, { enabled: !s.enabled }) }),
+          el("button", { textContent: "Remove", onclick: () => confirm(`Remove source "${s.name}"?`) && edit("DELETE", s.id) })) : ""));
     }
   } catch (e) {
     box.textContent = "Could not load sources: " + e.message;
   }
 }
 
+async function edit(method, id, body) {
+  try { await api(method, "/api/sources/" + encodeURIComponent(id), body); } catch (e) { alert(e.message); }
+  renderSources();
+}
+
 async function main() {
   renderSources();
+  initAuth();
   let source = "live";
   try {
     if (!API_URL) throw new Error("no API configured");

@@ -1,7 +1,9 @@
-// Read-only JSON API over the OpenMind D1 database.
-// Only GET/HEAD/OPTIONS are served, only fixed SELECTs are run, and CORS is
-// limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
+// JSON API over the OpenMind D1 database.
+// Reads are public. The only writes are to the `sources` table, and only for a Google
+// signed-in user on the ALLOWED_EMAILS secret (see auth.js). All SQL is parameterized and
+// CORS is limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
 import presetData from "./presets.json" with { type: "json" };
+import { authorize } from "./auth.js";
 
 const FALLBACK_PRESET = "bootstrapped_micro_saas";
 
@@ -105,18 +107,79 @@ export async function loadSources(db) {
   };
 }
 
+const SLUG = /^[a-z0-9][a-z0-9_-]{1,39}$/;
+
+// Validates a source payload. Returns { value } or { error }. `partial` allows missing fields (PATCH).
+export function validateSource(body, partial = false) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "JSON object expected" };
+  const v = {};
+  if ("id" in body) {
+    if (typeof body.id !== "string" || !SLUG.test(body.id)) return { error: "id must be 2-40 chars: a-z, 0-9, _ or -" };
+    v.id = body.id;
+  } else if (!partial) return { error: "id is required" };
+  if ("name" in body) {
+    if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 80) return { error: "name must be 1-80 chars" };
+    v.name = body.name.trim();
+  } else if (!partial) return { error: "name is required" };
+  if ("description" in body) {
+    if (typeof body.description !== "string" || body.description.length > 500) return { error: "description max 500 chars" };
+    v.description = body.description.trim();
+  }
+  if ("url" in body) {
+    if (typeof body.url !== "string" || body.url.length > 300) return { error: "url too long" };
+    if (body.url !== "" && !/^https?:\/\/[^\s]+$/i.test(body.url)) return { error: "url must start with http(s)://" };
+    v.url = body.url;
+  }
+  if ("enabled" in body) {
+    if (typeof body.enabled !== "boolean") return { error: "enabled must be true or false" };
+    v.enabled = body.enabled ? 1 : 0;
+  }
+  return { value: v };
+}
+
+async function writeSource(request, env, method, id, json) {
+  let body = null;
+  if (method !== "DELETE") {
+    try { body = await request.json(); } catch { return json({ error: "invalid JSON" }, 400); }
+  }
+  const db = env.DB;
+  if (method === "POST") {
+    const { value: v, error } = validateSource(body);
+    if (error) return json({ error }, 400);
+    const r = await db.prepare(
+      "INSERT OR IGNORE INTO sources (id, name, description, url, enabled, config_json, created_at) VALUES (?, ?, ?, ?, ?, '{}', ?)")
+      .bind(v.id, v.name, v.description ?? "", v.url ?? "", v.enabled ?? 1, new Date().toISOString()).run();
+    if (!r.meta?.changes) return json({ error: "a source with this id already exists" }, 409);
+    return json({ ok: true }, 201);
+  }
+  if (!id) return json({ error: "source id required in path" }, 400);
+  if (method === "PATCH") {
+    const { value: v, error } = validateSource(body, true);
+    if (error) return json({ error }, 400);
+    delete v.id;
+    const cols = Object.keys(v);
+    if (!cols.length) return json({ error: "nothing to update" }, 400);
+    const r = await db.prepare(`UPDATE sources SET ${cols.map(c => c + " = ?").join(", ")} WHERE id = ?`)
+      .bind(...cols.map(c => v[c]), id).run();
+    return r.meta?.changes ? json({ ok: true }) : json({ error: "source not found" }, 404);
+  }
+  const r = await db.prepare("DELETE FROM sources WHERE id = ?").bind(id).run();
+  return r.meta?.changes ? json({ ok: true }) : json({ error: "source not found" }, 404);
+}
+
 function corsHeaders(request, env) {
   const h = { "Vary": "Origin" };
   if (request.headers.get("Origin") === env.ALLOWED_ORIGIN) {
     h["Access-Control-Allow-Origin"] = env.ALLOWED_ORIGIN;
-    h["Access-Control-Allow-Methods"] = "GET, HEAD, OPTIONS";
+    h["Access-Control-Allow-Methods"] = "GET, HEAD, POST, PATCH, DELETE, OPTIONS";
+    h["Access-Control-Allow-Headers"] = "Authorization, Content-Type";
     h["Access-Control-Max-Age"] = "86400";
   }
   return h;
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, _ctx, fetchImpl = fetch) {
     const cors = corsHeaders(request, env);
     const json = (body, status = 200, extra = {}) =>
       new Response(JSON.stringify(body), {
@@ -125,11 +188,27 @@ export default {
       });
 
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-    if (request.method !== "GET" && request.method !== "HEAD")
-      return json({ error: "read-only API" }, 405, { Allow: "GET, HEAD, OPTIONS" });
-
     const { pathname } = new URL(request.url);
+    const writeMatch = /^\/api\/sources(?:\/([^/]+))?$/.exec(pathname);
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      if (!writeMatch || !["POST", "PATCH", "DELETE"].includes(request.method) || (request.method === "POST") === !!writeMatch[1])
+        return json({ error: "method not allowed" }, 405, { Allow: "GET, HEAD, POST, PATCH, DELETE, OPTIONS" });
+      // Browser writes must come from the Pages origin; the bearer token is the real gate.
+      if (request.headers.get("Origin") !== env.ALLOWED_ORIGIN) return json({ error: "forbidden origin" }, 403);
+      if (!(await authorize(request, env, fetchImpl))) return json({ error: "sign in with an allowed Google account" }, 401);
+      try {
+        return await writeSource(request, env, request.method, writeMatch[1] && decodeURIComponent(writeMatch[1]), json);
+      } catch (e) {
+        console.error("D1 write failed", e);
+        return json({ error: "database unavailable" }, 502);
+      }
+    }
+
     try {
+      if (pathname === "/api/me") {
+        const email = await authorize(request, env, fetchImpl);
+        return json({ can_edit: !!email, email }, 200, { "Cache-Control": "no-store" });
+      }
       if (pathname === "/api/health") return json({ ok: true });
       if (pathname === "/api/sources") {
         return json({ ...(await loadSources(env.DB)), generated_at: new Date().toISOString() }, 200, {
