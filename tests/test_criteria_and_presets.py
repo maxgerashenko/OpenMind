@@ -110,3 +110,50 @@ def test_custom_preset_changes_ranking():
     ev_strict = evaluate_idea_with_preset(idea_quick, strict_custom)
     assert ev_strict.verdict == SelectionVerdict.REJECTED
     assert len(ev_strict.failed_thresholds) == 2
+
+
+def _idea_with_scores(scores: dict[str, float]) -> BusinessIdea:
+    idea = _sample_idea()
+    idea.criterion_scores = [
+        CriterionScore(criterion_id=cid, score=val, rationale="test") for cid, val in scores.items()
+    ]
+    return idea
+
+
+def test_venture_scale_is_not_assessable_while_competition_is_unmeasured(monkeypatch):
+    preset = BUILTIN_PRESETS_BY_ID["venture_scale"]
+    assert preset.min_criterion_scores["competition_moat"] == 6.5
+    strong = _sample_idea({c.id: 9.5 for c in ANALYTICAL_CRITERIA})
+    ev = evaluate_idea_with_preset(strong, preset)
+    assert ev.verdict == SelectionVerdict.NOT_ASSESSABLE
+    assert ev.not_assessable == ["competition_moat"]
+    assert ev.weighted_score == 95.0
+
+    # Once competition is measured the ordinary verdicts return.
+    import openmind.presets as presets_module
+
+    monkeypatch.setattr(presets_module, "UNMEASURED_CRITERIA", frozenset())
+    assert evaluate_idea_with_preset(strong, preset).verdict == SelectionVerdict.SELECTED
+
+
+def test_missing_score_is_unscored_not_failed_against_a_minimum():
+    preset = SelectionPreset(
+        id="needs_new",
+        name="Needs a hypothesis added later",
+        description="",
+        weights={"pain_urgency": 1.0},
+        min_criterion_scores={"willingness_to_pay": 6.0},
+        min_selected_score=70.0,
+        min_validate_score=55.0,
+    )
+    ev = evaluate_idea_with_preset(_idea_with_scores({"pain_urgency": 9.0}), preset)
+    assert ev.failed_thresholds == []
+    assert len(ev.unscored_minimums) == 1 and "not scored" in ev.unscored_minimums[0]
+    # Good enough to select on score, but an unchecked minimum caps it at validate first.
+    assert ev.weighted_score == 90.0
+    assert ev.verdict == SelectionVerdict.VALIDATE_FIRST
+
+    scored_low = evaluate_idea_with_preset(
+        _idea_with_scores({"pain_urgency": 9.0, "willingness_to_pay": 4.0}), preset
+    )
+    assert len(scored_low.failed_thresholds) == 1 and scored_low.unscored_minimums == []

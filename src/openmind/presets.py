@@ -9,6 +9,23 @@ from openmind.models import (
     SelectionVerdict,
 )
 
+# Hypotheses whose score is not measured from crawled data today: the heuristic gives the same
+# value to every idea (competition 5.8, distribution 7.5, build 7.4 in the 2026-12-10 audit) and
+# no source collects competitor, channel or build data. Remove an id here once an input feeds it.
+UNMEASURED_CRITERIA: frozenset[str] = frozenset(
+    {"competition_moat", "distribution_access", "build_feasibility"}
+)
+
+# The "Measured Only" board and the recalibrated copies of Bootstrapped, Quick Cashflow and
+# Balanced (validate bar 62; Quick Cashflow without its build and speed minimums) are CUSTOM
+# boards in the `presets` table, not built-ins: built-in boards stay as they are.
+
+# TODO(custom hypotheses): once custom hypotheses exist, add a minimum on "Real user voice" to the
+# boards so posts where a seller promotes their own product cannot be selected. Boards can only
+# reference the 8 built-in criteria today, so the minimum cannot be expressed yet. Ideas scored
+# before that hypothesis exists will have no score for it: evaluate_idea_with_preset reports that
+# as an unscored minimum (cannot be Selected) instead of a failed one, see below.
+
 BUILTIN_PRESETS: list[SelectionPreset] = [
     SelectionPreset(
         id="bootstrapped_micro_saas",
@@ -116,6 +133,9 @@ BUILTIN_PRESETS: list[SelectionPreset] = [
         },
         min_selected_score=74.0,
         min_validate_score=60.0,
+        # The competition minimum stays, but competition has no data behind it, so this board
+        # gives no verdict ("not assessable") until competition leaves UNMEASURED_CRITERIA.
+        requires_measured=["competition_moat"],
         is_builtin=True,
     ),
     SelectionPreset(
@@ -171,21 +191,34 @@ def evaluate_idea_with_preset(
 
     weighted_score = round(min(100.0, max(0.0, weighted_sum_10 * 10.0)), 1)
 
+    # A minimum on a hypothesis the idea has no score for (for example one added after the idea
+    # was scored) is "unscored", not failed: the weighted score treats the same gap as a neutral
+    # 5, so counting it as 0 here would reject old ideas for a missing measurement.
     failed_thresholds: list[str] = []
+    unscored_minimums: list[str] = []
     for criterion_id, minimum in preset.min_criterion_scores.items():
         cs = score_map.get(criterion_id)
-        actual = cs.score if cs is not None else 0.0
-        if actual < minimum:
-            criterion_name = (
-                CRITERIA_BY_ID[criterion_id].name
-                if criterion_id in CRITERIA_BY_ID
-                else criterion_id
-            )
+        criterion_name = (
+            CRITERIA_BY_ID[criterion_id].name
+            if criterion_id in CRITERIA_BY_ID
+            else criterion_id
+        )
+        if cs is None:
+            unscored_minimums.append(f"{criterion_name}: not scored (min {minimum:.1f})")
+        elif cs.score < minimum:
             failed_thresholds.append(
-                f"{criterion_name}: {actual:.1f} < min {minimum:.1f}"
+                f"{criterion_name}: {cs.score:.1f} < min {minimum:.1f}"
             )
 
-    if weighted_score >= preset.min_selected_score and not failed_thresholds:
+    not_assessable = [c for c in preset.requires_measured if c in UNMEASURED_CRITERIA]
+
+    if not_assessable:
+        verdict = SelectionVerdict.NOT_ASSESSABLE
+    elif (
+        weighted_score >= preset.min_selected_score
+        and not failed_thresholds
+        and not unscored_minimums
+    ):
         verdict = SelectionVerdict.SELECTED
     elif weighted_score >= preset.min_validate_score and len(failed_thresholds) <= 1:
         verdict = SelectionVerdict.VALIDATE_FIRST
@@ -198,5 +231,7 @@ def evaluate_idea_with_preset(
         weighted_score=weighted_score,
         verdict=verdict,
         failed_thresholds=failed_thresholds,
+        unscored_minimums=unscored_minimums,
+        not_assessable=not_assessable,
         breakdown=breakdown,
     )

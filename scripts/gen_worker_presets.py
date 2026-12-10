@@ -13,7 +13,7 @@ from openmind.flow import (
     flow_definition,
     flow_edge_seed_rows,
 )
-from openmind.presets import BUILTIN_PRESETS
+from openmind.presets import BUILTIN_PRESETS, UNMEASURED_CRITERIA
 from openmind.storage.db import BASE_SCHEMA_SQL
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -88,18 +88,21 @@ def build_methodology() -> dict:
                 "min_criterion_scores": p.min_criterion_scores,
                 "min_selected_score": p.min_selected_score,
                 "min_validate_score": p.min_validate_score,
+                "requires_measured": p.requires_measured,
             }
             for p in BUILTIN_PRESETS
         ],
+        "unmeasured_criteria": sorted(UNMEASURED_CRITERIA),
         "pipeline": PIPELINE,
         "signal_fields": SIGNAL_FIELDS,
         "pain_keywords": sorted(PAIN_KEYWORDS),
         "budget_keywords": sorted(B2B_BUDGET_KEYWORDS),
         "scoring": [
-            "Each idea gets a 1-10 score per criterion (anchors below). A missing score counts as 5 for the weighted score and 0 for minimum checks.",
+            "Each idea gets a 1-10 score per criterion (anchors below). A missing score counts as 5 for the weighted score.",
             "Preset weights are normalized to sum to 1. Weighted score = sum(criterion score x weight) x 10, so it ranges 0-100.",
-            "A criterion fails when its score is below the preset's minimum for it.",
-            "Selected: weighted score >= the selected threshold and no failed minimums.",
+            "A criterion fails when its score is below the preset's minimum for it. A minimum on a criterion with no score is not checked: it is reported as unscored, not failed.",
+            "Not assessable: the preset depends on a criterion that has no data behind it yet (today: Venture-Scale and competition). The score is still shown.",
+            "Selected: weighted score >= the selected threshold, no failed minimums and no unscored minimums.",
             "Validate first: weighted score >= the validate threshold and at most one failed minimum.",
             "Rejected: everything else.",
         ],
@@ -109,6 +112,7 @@ def build_methodology() -> dict:
 def build() -> dict:
     return {
         "criteria": [c.id for c in ANALYTICAL_CRITERIA],
+        "unmeasured_criteria": sorted(UNMEASURED_CRITERIA),
         "presets": {
             p.id: {
                 "name": p.name,
@@ -116,6 +120,7 @@ def build() -> dict:
                 "min_criterion_scores": p.min_criterion_scores,
                 "min_selected_score": p.min_selected_score,
                 "min_validate_score": p.min_validate_score,
+                "requires_measured": p.requires_measured,
             }
             for p in BUILTIN_PRESETS
         },

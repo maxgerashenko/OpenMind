@@ -18,11 +18,22 @@ from openmind.discovery.web import PodcastCrawler, RSSFeedCrawler, WebSearchCraw
 from openmind.models import CrawlRequest, RawSignal, SourceType
 
 
-def build_crawlers(user_agent: str, timeout: float = 20.0) -> dict[SourceType, BaseCrawler]:
+def build_crawlers(
+    user_agent: str,
+    timeout: float = 20.0,
+    reddit_client_id: str = "",
+    reddit_client_secret: str = "",
+    reddit_user_agent: str = "",
+) -> dict[SourceType, BaseCrawler]:
     """Instantiate default crawler implementations keyed by SourceType."""
     return {
         SourceType.HACKER_NEWS: HackerNewsCrawler(user_agent=user_agent, timeout=timeout),
-        SourceType.REDDIT: RedditCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.REDDIT: RedditCrawler(
+            user_agent=reddit_user_agent or user_agent,
+            timeout=timeout,
+            client_id=reddit_client_id,
+            client_secret=reddit_client_secret,
+        ),
         SourceType.WEB_SEARCH: WebSearchCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.RSS: RSSFeedCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.PODCAST: PodcastCrawler(user_agent=user_agent, timeout=timeout),
@@ -58,13 +69,22 @@ async def crawl_sources_with_report(
     user_agent: str,
     timeout: float = 20.0,
     crawlers: dict[SourceType, BaseCrawler] | None = None,
+    reddit_client_id: str = "",
+    reddit_client_secret: str = "",
+    reddit_user_agent: str = "",
 ) -> tuple[list[RawSignal], list[dict[str, object]]]:
     """Crawl all requested sources; return deduplicated signals plus a per-source outcome.
 
     Outcome rows: {source_id, status, signal_count, error}. Status is `ok`, `partial` (signals
     came back but some requests failed), `empty` (no error, no signals) or `failed`.
     """
-    active_crawlers = crawlers or build_crawlers(user_agent=user_agent, timeout=timeout)
+    active_crawlers = crawlers or build_crawlers(
+        user_agent=user_agent,
+        timeout=timeout,
+        reddit_client_id=reddit_client_id,
+        reddit_client_secret=reddit_client_secret,
+        reddit_user_agent=reddit_user_agent,
+    )
 
     used: list[tuple[SourceType, BaseCrawler]] = []
     async with httpx.AsyncClient() as client:
@@ -125,7 +145,8 @@ async def crawl_sources(
     user_agent: str,
     timeout: float = 20.0,
     crawlers: dict[SourceType, BaseCrawler] | None = None,
+    **reddit_options: str,
 ) -> list[RawSignal]:
     """Run all requested source crawlers concurrently and return deduplicated signals."""
-    signals, _ = await crawl_sources_with_report(request, user_agent, timeout, crawlers)
+    signals, _ = await crawl_sources_with_report(request, user_agent, timeout, crawlers, **reddit_options)
     return signals

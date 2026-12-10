@@ -52,6 +52,9 @@ jobs:
       OPENMIND_LLM_PROVIDER: ${{ vars.OPENMIND_LLM_PROVIDER || 'heuristic' }}
       OPENMIND_GEMINI_API_KEY: ${{ secrets.OPENMIND_GEMINI_API_KEY }}
       OPENMIND_OPENAI_API_KEY: ${{ secrets.OPENMIND_OPENAI_API_KEY }}
+      OPENMIND_REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+      OPENMIND_REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+      OPENMIND_REDDIT_USERNAME: ${{ vars.REDDIT_USERNAME }}
       CRAWL_QUERY: ${{ inputs.query }}
     steps:
       - uses: actions/checkout@v4

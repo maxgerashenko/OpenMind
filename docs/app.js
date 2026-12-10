@@ -30,8 +30,8 @@ const num = v => (v == null ? "–" : Number(v).toLocaleString("en"));
 const fmtDate = v => (v ? new Date(v).toLocaleDateString("en", { month: "short", day: "numeric" }) : "never");
 const fmtDateTime = v => (v ? new Date(v).toLocaleString("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "never");
 
-const VERD = { selected: "Selected", validate_first: "Validate first", rejected: "Rejected" };
-const ICON = { selected: "✓", validate_first: "?", rejected: "✕" };
+const VERD = { selected: "Selected", validate_first: "Validate first", rejected: "Rejected", not_assessable: "Not assessable" };
+const ICON = { selected: "✓", validate_first: "?", rejected: "✕", not_assessable: "–" };
 const SHORT = { pain_urgency: "Pain", market_demand: "Demand", willingness_to_pay: "Pay", competition_moat: "Moat", distribution_access: "Reach", build_feasibility: "Build", time_to_revenue: "Speed", retention_potential: "Retain" };
 const INPUT_ICON = { post_type: "✎", post_age_years: "⏱", threads: "≡", pain_words: "!", budget_words: "B", upvotes: "▲", comments: "“", community: "@", money_mentioned: "$", revenue: "↗", capital: "◆", reviews: "★" };
 const RUN_STATUS = { ok: "OK", partial: "Partly read", empty: "Nothing found", failed: "Failed" };
@@ -152,15 +152,24 @@ function evaluate(scores, board) {
     breakdown.push({ id, score: missing ? null : sc, weight_pct: r1(weight * 100), points: r2(sc * 10 * weight) });
   }
   const score = r1(Math.min(100, Math.max(0, sum10 * 10)));
-  // A custom hypothesis added later has no score on older ideas: "not scored", not a failed minimum.
-  const failed = Object.entries(board.min_criterion_scores || {}).filter(([id, min]) => !(scores[id] == null && hyp(id)?.is_custom) && (scores[id] ?? 0) < min).map(([id, min]) => ({ id, actual: scores[id] ?? 0, min: Number(min) }));
+  // A minimum on a hypothesis with no score is unscored, not failed; a board that depends on an
+  // unmeasured hypothesis gives no verdict.
+  const mins = Object.entries(board.min_criterion_scores || {}).map(([id, min]) => ({ id, actual: scores[id], min: Number(min) }));
+  const failed = mins.filter(m => m.actual != null && m.actual < m.min), unscored = mins.filter(m => m.actual == null).map(({ id, min }) => ({ id, min }));
+  const not_assessable = board.not_assessable || [];
   let verdict = "rejected";
-  if (score >= board.min_selected_score && !failed.length) verdict = "selected";
+  if (not_assessable.length) verdict = "not_assessable";
+  else if (score >= board.min_selected_score && !failed.length && !unscored.length) verdict = "selected";
   else if (score >= board.min_validate_score && failed.length <= 1) verdict = "validate_first";
-  return { score, verdict, failed, breakdown };
+  return { score, verdict, failed, unscored, not_assessable, breakdown };
 }
 const rankWith = (ideas, board) => ideas.map(i => ({ ...i, ...evaluate(i.scores, board) })).sort((a, b) => b.score - a.score).map((r, i) => ({ ...r, rank: i + 1 }));
-const tally = rows => ({ selected: rows.filter(x => x.verdict === "selected").length, validate_first: rows.filter(x => x.verdict === "validate_first").length, rejected: rows.filter(x => x.verdict === "rejected").length, top: rows[0] || null, ideas: rows.length });
+const tally = rows => ({ selected: rows.filter(x => x.verdict === "selected").length, validate_first: rows.filter(x => x.verdict === "validate_first").length, rejected: rows.filter(x => x.verdict === "rejected").length, not_assessable: rows.filter(x => x.verdict === "not_assessable").length, top: rows[0] || null, ideas: rows.length });
+// Verdict pills; a board that cannot be assessed shows one pill instead of three zeros.
+const Pills = (c, long) => (c.not_assessable
+  ? [h("span", { class: "pill not_assessable" }, `– ${c.not_assessable} not assessable`)]
+  : [h("span", { class: "pill selected" }, `✓ ${c.selected}${long ? " selected" : ""}`), h("span", { class: "pill validate_first" }, `? ${c.validate_first}${long ? " validate" : ""}`), h("span", { class: "pill rejected" }, `✕ ${c.rejected}${long ? " rejected" : ""}`)]);
+const whyNot = ids => `Not assessable: ${ids.map(k => short(k)).join(", ")} has no data behind it yet, so this board gives no verdict. The score is still shown.`;
 
 /* ---------- boards and unsaved changes ---------- */
 const hyp = id => flow.hypotheses.find(x => x.id === id);
@@ -333,7 +342,7 @@ function nodeBody(n) {
   const b = board(n.id), c = counts(b);
   return [h("div", { class: "nt" }, b.name, b.is_builtin ? null : h("em", { class: "prop custom" }, "custom"), b.draft ? h("em", { class: "prop" }, "unsaved") : null),
     h("div", { class: "stack", title: "Weights" }, criteria().map((k, i) => h("i", { style: `width:${pct(b, k)}%;opacity:${1 - i * 0.09}`, title: `${short(k)} ${pct(b, k)}%` }))),
-    c ? h("div", { class: "nm vc" }, h("span", { class: "pill selected" }, "✓ " + c.selected), h("span", { class: "pill validate_first" }, "? " + c.validate_first), h("span", { class: "pill rejected" }, "✕ " + c.rejected)) : null,
+    c ? h("div", { class: "nm vc" }, Pills(c)) : null,
     h("div", { class: "nm" }, c?.top ? ["Top: " + c.top.title + " ", h("b", {}, fx(c.top.score))] : "No ideas scored yet")];
 }
 
@@ -484,7 +493,7 @@ function LiveList(b) {
   if (!ideas) return [h("p", { class: "sub" }, "Loading…")];
   if (!ideas.length) return [h("p", { class: "sub" }, "No ideas scored yet.")];
   const rows = rankWith(ideas, b), c = tally(rows);
-  return [h("div", { class: "vc" }, h("span", { class: "pill selected" }, `✓ ${c.selected} selected`), h("span", { class: "pill validate_first" }, `? ${c.validate_first} validate`), h("span", { class: "pill rejected" }, `✕ ${c.rejected} rejected`)),
+  return [h("div", { class: "vc" }, Pills(c, true)),
     h("ol", { class: "livel" }, rows.map(r => h("li", {}, h("span", {}, r.title), h("span", { class: "vi " + r.verdict, title: VERD[r.verdict] }, ICON[r.verdict]), h("b", {}, fx(r.score)))))];
 }
 // Cheap update while a slider moves: numbers, the live ranking and the canvas, without rebuilding the pane.
@@ -522,6 +531,7 @@ function BoardPane(id, head) {
       h("label", { class: "fld" }, h("span", {}, "Selected at"), h("input", { type: "number", min: 0, max: 100, value: b.min_selected_score, disabled: !edit, oninput: e => set(d => { d.min_selected_score = +e.target.value; }) })),
       h("label", { class: "fld" }, h("span", {}, "Validate first at"), h("input", { type: "number", min: 0, max: 100, value: b.min_validate_score, disabled: !edit, oninput: e => set(d => { d.min_validate_score = +e.target.value; }) }))),
     h("p", { class: "sub" }, "Minimums: " + (Object.entries(b.min_criterion_scores || {}).map(([k, v]) => short(k) + " " + v).join(", ") || "none")),
+    b.not_assessable?.length ? h("p", { class: "warn" }, whyNot(b.not_assessable)) : null,
     h("h3", {}, "Result, latest run"), h("div", { id: "live" }, LiveList(b)),
     edit ? (saved.is_builtin
       ? h("div", { class: "savebox" }, h("label", { class: "fld" }, h("span", {}, "Name of the custom copy"), h("input", { value: copyName(), maxlength: 80, oninput: e => { state.copyName[id] = e.target.value; } })), h("button", { class: "btn", onclick: save }, "Save as custom copy"))
@@ -537,11 +547,13 @@ function IdeaPane(id, head) {
   if (!c.value) return h("aside", { class: "pane wide" }, head("Idea", "Idea"), Loading(c));
   const d = c.value, i = d.idea, sec = (t, x) => (x ? h("div", { class: "dsec" }, h("h3", {}, t), h("p", {}, x)) : null);
   // With unsaved board changes the points are recomputed here; otherwise the server's numbers are shown.
-  const ev = b.draft ? evaluate(i.scores, b) : { score: i.score, verdict: i.verdict, failed: i.failed, breakdown: d.breakdown };
+  const ev = b.draft ? evaluate(i.scores, b) : { score: i.score, verdict: i.verdict, failed: i.failed, unscored: i.unscored || [], not_assessable: i.not_assessable || [], breakdown: d.breakdown };
   const meta = Object.fromEntries(d.breakdown.map(x => [x.id, x]));
   return h("aside", { class: "pane wide" }, head("Idea", i.title), h("p", { class: "sub" }, i.one_liner),
     h("div", { class: "scoreline" }, h("b", { class: "bigscore" }, fx(ev.score)), h("span", { class: "sub" }, `of 100 on ${b.name}${b.draft ? " (unsaved weights)" : ""}`), Verdict(ev.verdict)),
+    ev.not_assessable.length ? h("div", { class: "warn" }, whyNot(ev.not_assessable)) : null,
     ev.failed.length ? h("div", { class: "warn" }, "Below the minimum: " + ev.failed.map(f => `${short(f.id)} ${fx(f.actual)} (needs ${f.min})`).join(", ") + ".") : null,
+    ev.unscored.length ? h("div", { class: "warn" }, "Minimum not checked, no score yet: " + ev.unscored.map(f => `${short(f.id)} (needs ${f.min})`).join(", ") + ". The idea cannot be selected until it is scored.") : null,
     h("h3", {}, "Where the score comes from"), h("p", { class: "sub" }, `Hypothesis score × weight = points. Scored on ${fmtDate(i.run_created_at)}${d.scoring_mode ? ", " + d.scoring_mode + " mode" : ""}.`),
     h("div", { class: "contrib" }, ev.breakdown.map(x => {
       const bad = ev.failed.some(f => f.id === x.id), m = meta[x.id] || {};
@@ -639,7 +651,7 @@ function Results() {
     b.draft ? h("p", { class: "warn" }, "This board has unsaved weight changes. The ranking below previews them. Save them from “Rebalance this board”.") : null,
     h("div", { class: "tiles" },
       h("div", { class: "tile" }, h("small", {}, "Top score"), h("b", {}, t.top ? fx(t.top.score) : "–"), h("span", { class: "sub" }, t.top ? t.top.title : "No ideas yet")),
-      h("div", { class: "tile" }, h("small", {}, "Verdicts"), h("div", { class: "dist" }, ["selected", "validate_first", "rejected"].map(v => (t[v] ? h("i", { class: v, style: `flex:${t[v]}` }, t[v]) : null))), h("span", { class: "sub" }, `${t.selected} selected · ${t.validate_first} validate first · ${t.rejected} rejected`))),
+      h("div", { class: "tile" }, h("small", {}, "Verdicts"), h("div", { class: "dist" }, ["selected", "validate_first", "rejected", "not_assessable"].map(v => (t[v] ? h("i", { class: v, style: `flex:${t[v]}` }, t[v]) : null))), h("span", { class: "sub" }, t.not_assessable ? `${t.not_assessable} not assessable: ${b.not_assessable?.length ? b.not_assessable.map(k => short(k)).join(", ") + " has no data yet" : ""}` : `${t.selected} selected · ${t.validate_first} validate first · ${t.rejected} rejected`))),
     h("div", { class: "filters" },
       h("label", { class: "fld search" }, h("span", {}, "Search"), h("input", { type: "search", placeholder: "Title, customer or tag", value: state.q, oninput: e => { state.q = e.target.value; $("#rows").replaceWith(ResultsTable(res)); } })),
       sel("Crawl run", state.run, [["latest", "Latest run"], ["all", "All runs"], ...runs.map(r => [r.run_id, `${fmtDateTime(r.created_at)} · ${r.ideas} ideas`])], v => { state.run = v; }),

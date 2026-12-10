@@ -68,7 +68,7 @@
     {
       "id": "missing_score",
       "label": "Missing score",
-      "note": "A missing hypothesis score counts as 5 in the weighted score and as 0 for minimum checks.",
+      "note": "A missing hypothesis score counts as 5 in the weighted score. A minimum on it is not checked (it is not failed), but the idea cannot be Selected until it is scored.",
       "value": "counts as 5"
     },
     {

@@ -15,7 +15,7 @@ Python AI workflow pipeline to **crawl business pain points**, **save structured
 - **8-Dimension Analytical Criteria (`openmind.criteria`)**:
   - `pain_urgency`, `market_demand`, `willingness_to_pay`, `competition_moat`, `distribution_access`, `build_feasibility`, `time_to_revenue`, `retention_potential` — each with concrete evidence signals and 1–10 scoring anchors.
 - **Selection Presets from Criteria (`openmind.presets`)**:
-  - Built-in presets (`bootstrapped_micro_saas`, `b2b_high_ticket`, `quick_cashflow`, `venture_scale`, `balanced_default`) with custom weights, minimum criterion floor rules, and `SELECTED` / `VALIDATE_FIRST` / `REJECTED` verdicts.
+  - Built-in presets (`bootstrapped_micro_saas`, `b2b_high_ticket`, `quick_cashflow`, `venture_scale`, `balanced_default`) with custom weights, minimum criterion floor rules, and `SELECTED` / `VALIDATE_FIRST` / `REJECTED` verdicts (`NOT_ASSESSABLE` when a preset depends on a criterion that has no data yet).
   - Create and save your own custom selection presets via Streamlit UI or FastAPI.
 - **LLM + Offline Heuristic Mode (`openmind.llm`)**:
   - Works out of the box in `heuristic` mode with zero API keys, or configure `gemini`, `openai`, or `ollama` in `.env`.
@@ -122,5 +122,7 @@ There are three ways to trigger a skill:
 - `uv run openmind export-csv [--out PATH] [--require-d1]` is a local-only utility that dumps every idea with its score and verdict. Do not commit its output.
 - `.github/workflows/daily-crawl.yml` runs daily at 1:00 AM New York time (two UTC crons plus a time-zone gate): crawl and save to D1. Nothing is committed back to `main`.
 - `.github/workflows/pages.yml` deploys `docs/` on any push to `main` that changes it.
+
+**Reddit (official API).** Reddit is read through its OAuth API (app-only, read-only; no scraping). Register an app of type `script` at reddit.com/prefs/apps, then add repo secrets `REDDIT_CLIENT_ID` (the string under the app name) and `REDDIT_CLIENT_SECRET`, and optionally the repo variable `REDDIT_USERNAME` (used in the User-Agent Reddit asks for). Until both secrets exist, the Reddit source shows "Reddit is not connected" in its last-run status instead of failing silently.
 
 One-time setup: enable Pages (Settings > Pages > Source: GitHub Actions); add secrets `OPENMIND_D1_ACCOUNT_ID`, `OPENMIND_D1_DATABASE_ID`, `OPENMIND_D1_API_TOKEN`; optionally set the repo variable `OPENMIND_LLM_PROVIDER` (plus a Gemini/OpenAI key secret if not using `heuristic`). If `main` is branch-protected, allow GitHub Actions to push to it.

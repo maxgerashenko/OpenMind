@@ -41,6 +41,9 @@ async def run_discovery_pipeline(
             user_agent=cfg.user_agent,
             timeout=cfg.request_timeout,
             crawlers=crawlers,
+            reddit_client_id=cfg.reddit_client_id,
+            reddit_client_secret=cfg.reddit_client_secret,
+            reddit_user_agent=cfg.reddit_user_agent,
         )
         for sig in signals:
             sig.run_id = run.id
