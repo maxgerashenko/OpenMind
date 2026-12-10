@@ -1,0 +1,128 @@
+// Read-only JSON API over the OpenMind D1 database.
+// Only GET/HEAD/OPTIONS are served, only fixed SELECTs are run, and CORS is
+// limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
+import presetData from "./presets.json" with { type: "json" };
+
+const FALLBACK_PRESET = "bootstrapped_micro_saas";
+
+export function normalizeWeights(weights, criteria) {
+  const pos = {};
+  let total = 0;
+  for (const [k, v] of Object.entries(weights)) {
+    if (v > 0 && criteria.includes(k)) { pos[k] = Number(v); total += Number(v); }
+  }
+  if (total <= 0) return Object.fromEntries(criteria.map(c => [c, 1 / criteria.length]));
+  return Object.fromEntries(Object.entries(pos).map(([k, v]) => [k, v / total]));
+}
+
+// Port of openmind.presets.evaluate_idea_with_preset (kept in sync by tests).
+export function evaluate(scoreMap, preset, criteria = presetData.criteria) {
+  const w = normalizeWeights(preset.weights, criteria);
+  let sum10 = 0;
+  for (const [id, weight] of Object.entries(w)) sum10 += (scoreMap[id] ?? 5.0) * weight;
+  const score = Math.round(Math.min(100, Math.max(0, sum10 * 10)) * 10) / 10;
+  const failed = [];
+  for (const [id, min] of Object.entries(preset.min_criterion_scores)) {
+    const actual = scoreMap[id] ?? 0.0;
+    if (actual < min) failed.push(`${id}: ${actual.toFixed(1)} < min ${Number(min).toFixed(1)}`);
+  }
+  let verdict = "rejected";
+  if (score >= preset.min_selected_score && failed.length === 0) verdict = "selected";
+  else if (score >= preset.min_validate_score && failed.length <= 1) verdict = "validate_first";
+  return { score, verdict, failed };
+}
+
+const parse = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
+
+async function loadHistory(db) {
+  const [runs, ideas, custom] = await Promise.all([
+    db.prepare("SELECT id, query, sources_json, preset_id, created_at FROM runs").all(),
+    db.prepare("SELECT * FROM ideas ORDER BY created_at DESC").all(),
+    db.prepare("SELECT * FROM presets").all(),
+  ]);
+  const presets = { ...presetData.presets };
+  for (const p of custom.results) {
+    presets[p.id] = {
+      name: p.name,
+      weights: parse(p.weights_json, {}),
+      min_criterion_scores: parse(p.min_criterion_scores_json, {}),
+      min_selected_score: p.min_selected_score,
+      min_validate_score: p.min_validate_score,
+    };
+  }
+  const runById = new Map(runs.results.map(r => [r.id, r]));
+  const rows = [];
+  for (const idea of ideas.results) {
+    const run = runById.get(idea.run_id);
+    if (!run) continue;
+    const preset = presets[run.preset_id] ?? presets[FALLBACK_PRESET];
+    const scores = parse(idea.criterion_scores_json, []);
+    const scoreMap = Object.fromEntries(scores.map(s => [s.criterion_id, Number(s.score)]));
+    const ev = evaluate(scoreMap, preset);
+    const row = {
+      run_id: run.id,
+      run_created_at: run.created_at,
+      query: run.query,
+      sources: parse(run.sources_json, []).join("|"),
+      preset_id: run.preset_id,
+      idea_id: idea.id,
+      title: idea.title,
+      one_liner: idea.one_liner,
+      target_icp: idea.target_icp,
+      problem: idea.problem_statement,
+      solution: idea.solution_concept,
+      monetization: idea.monetization_model,
+      distribution_wedge: idea.distribution_wedge,
+      mvp_scope: idea.mvp_scope,
+      tags: parse(idea.tags_json, []).join("|"),
+      source_urls: parse(idea.source_urls_json, []).join("|"),
+      score: ev.score.toFixed(1),
+      verdict: ev.verdict,
+      failed_thresholds: ev.failed.length ? JSON.stringify(ev.failed) : "",
+    };
+    for (const [id, s] of Object.entries(scoreMap)) row[`c_${id}`] = s.toFixed(1);
+    rows.push(row);
+  }
+  rows.sort((a, b) => (b.run_created_at.localeCompare(a.run_created_at)) || (parseFloat(b.score) - parseFloat(a.score)));
+  return rows;
+}
+
+function corsHeaders(request, env) {
+  const h = { "Vary": "Origin" };
+  if (request.headers.get("Origin") === env.ALLOWED_ORIGIN) {
+    h["Access-Control-Allow-Origin"] = env.ALLOWED_ORIGIN;
+    h["Access-Control-Allow-Methods"] = "GET, HEAD, OPTIONS";
+    h["Access-Control-Max-Age"] = "86400";
+  }
+  return h;
+}
+
+export default {
+  async fetch(request, env) {
+    const cors = corsHeaders(request, env);
+    const json = (body, status = 200, extra = {}) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json; charset=utf-8", ...cors, ...extra },
+      });
+
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (request.method !== "GET" && request.method !== "HEAD")
+      return json({ error: "read-only API" }, 405, { Allow: "GET, HEAD, OPTIONS" });
+
+    const { pathname } = new URL(request.url);
+    try {
+      if (pathname === "/api/health") return json({ ok: true });
+      if (pathname === "/api/ideas") {
+        const ideas = await loadHistory(env.DB);
+        return json({ ideas, generated_at: new Date().toISOString() }, 200, {
+          "Cache-Control": "public, max-age=60",
+        });
+      }
+    } catch (e) {
+      console.error("D1 query failed", e);
+      return json({ error: "database unavailable" }, 502);
+    }
+    return json({ error: "not found" }, 404);
+  },
+};

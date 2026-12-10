@@ -1,5 +1,6 @@
 "use strict";
-// Loads data/ideas.csv (written by `openmind export-csv`) and renders it.
+// Loads ideas live from the Cloudflare Worker API (worker/), falling back to
+// data/ideas.csv (written by `openmind export-csv`), and renders them.
 // All CSV content is crawled/LLM text, so it is only ever inserted via textContent.
 
 function parseCSV(text) {
@@ -110,18 +111,36 @@ function renderIdeas() {
   });
 }
 
+// Set after deploying the Worker (see worker/README.md). Empty = CSV only.
+const API_URL = (window.OPENMIND_API_URL || "").replace(/\/$/, "");
+
+async function loadLive() {
+  const resp = await fetch(API_URL + "/api/ideas", { signal: AbortSignal.timeout(8000) });
+  if (!resp.ok) throw new Error("HTTP " + resp.status);
+  return (await resp.json()).ideas;
+}
+
+async function loadCsv() {
+  const resp = await fetch("data/ideas.csv", { cache: "no-cache" });
+  if (!resp.ok) throw new Error("HTTP " + resp.status);
+  return parseCSV(await resp.text());
+}
+
 async function main() {
-  let text;
+  let source = "live";
   try {
-    const resp = await fetch("data/ideas.csv", { cache: "no-cache" });
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    text = await resp.text();
-  } catch (e) { $("meta").textContent = "Could not load data/ideas.csv: " + e.message; return; }
-  ideas = parseCSV(text);
+    if (!API_URL) throw new Error("no API configured");
+    ideas = await loadLive();
+    if (!ideas.length) throw new Error("live API returned no ideas");
+  } catch (e) {
+    source = "CSV snapshot";
+    try { ideas = await loadCsv(); }
+    catch (e2) { $("meta").textContent = "Could not load data: " + e2.message; return; }
+  }
   if (!ideas.length) { $("meta").textContent = "No data yet. The first scheduled crawl will populate this page."; return; }
   buildRuns();
   const last = runs[runs.length - 1];
-  $("meta").textContent = `${ideas.length} ideas across ${runs.length} runs. Last updated ${fmtDate(last.at)} UTC.`;
+  $("meta").textContent = `${ideas.length} ideas across ${runs.length} runs. Last updated ${fmtDate(last.at)} UTC. Source: ${source}.`;
   drawChart(); fillRunSelect(); renderIdeas();
   ["run", "verdict"].forEach(id => $(id).addEventListener("change", renderIdeas));
   $("q").addEventListener("input", renderIdeas);

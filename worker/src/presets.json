@@ -1,0 +1,113 @@
+{
+  "criteria": [
+    "pain_urgency",
+    "market_demand",
+    "willingness_to_pay",
+    "competition_moat",
+    "distribution_access",
+    "build_feasibility",
+    "time_to_revenue",
+    "retention_potential"
+  ],
+  "presets": {
+    "b2b_high_ticket": {
+      "min_criterion_scores": {
+        "pain_urgency": 6.5,
+        "retention_potential": 6.0,
+        "willingness_to_pay": 7.0
+      },
+      "min_selected_score": 72.0,
+      "min_validate_score": 58.0,
+      "name": "B2B High-Ticket Painkiller",
+      "weights": {
+        "build_feasibility": 0.05,
+        "competition_moat": 0.12,
+        "distribution_access": 0.08,
+        "market_demand": 0.12,
+        "pain_urgency": 0.22,
+        "retention_potential": 0.1,
+        "time_to_revenue": 0.05,
+        "willingness_to_pay": 0.26
+      }
+    },
+    "balanced_default": {
+      "min_criterion_scores": {
+        "pain_urgency": 5.5,
+        "willingness_to_pay": 5.5
+      },
+      "min_selected_score": 70.0,
+      "min_validate_score": 55.0,
+      "name": "Balanced Analytical Default",
+      "weights": {
+        "build_feasibility": 0.1,
+        "competition_moat": 0.12,
+        "distribution_access": 0.12,
+        "market_demand": 0.14,
+        "pain_urgency": 0.16,
+        "retention_potential": 0.08,
+        "time_to_revenue": 0.1,
+        "willingness_to_pay": 0.18
+      }
+    },
+    "bootstrapped_micro_saas": {
+      "min_criterion_scores": {
+        "build_feasibility": 6.0,
+        "pain_urgency": 6.0,
+        "willingness_to_pay": 6.0
+      },
+      "min_selected_score": 70.0,
+      "min_validate_score": 55.0,
+      "name": "Bootstrapped Micro-SaaS",
+      "weights": {
+        "build_feasibility": 0.14,
+        "competition_moat": 0.1,
+        "distribution_access": 0.16,
+        "market_demand": 0.08,
+        "pain_urgency": 0.16,
+        "retention_potential": 0.06,
+        "time_to_revenue": 0.1,
+        "willingness_to_pay": 0.2
+      }
+    },
+    "quick_cashflow": {
+      "min_criterion_scores": {
+        "build_feasibility": 7.0,
+        "distribution_access": 6.0,
+        "time_to_revenue": 6.5
+      },
+      "min_selected_score": 70.0,
+      "min_validate_score": 55.0,
+      "name": "48-Hour MVP / Quick Cashflow",
+      "weights": {
+        "build_feasibility": 0.2,
+        "competition_moat": 0.04,
+        "distribution_access": 0.2,
+        "market_demand": 0.06,
+        "pain_urgency": 0.14,
+        "retention_potential": 0.04,
+        "time_to_revenue": 0.14,
+        "willingness_to_pay": 0.18
+      }
+    },
+    "venture_scale": {
+      "min_criterion_scores": {
+        "competition_moat": 6.5,
+        "market_demand": 7.0,
+        "pain_urgency": 6.5
+      },
+      "min_selected_score": 74.0,
+      "min_validate_score": 60.0,
+      "name": "Venture-Scale / Defensible Platform",
+      "weights": {
+        "build_feasibility": 0.02,
+        "competition_moat": 0.2,
+        "distribution_access": 0.08,
+        "market_demand": 0.24,
+        "pain_urgency": 0.16,
+        "retention_potential": 0.12,
+        "time_to_revenue": 0.02,
+        "willingness_to_pay": 0.16
+      }
+    }
+  }
+}
