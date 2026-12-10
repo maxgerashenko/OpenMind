@@ -1,0 +1,129 @@
+"use strict";
+// Loads data/ideas.csv (written by `openmind export-csv`) and renders it.
+// All CSV content is crawled/LLM text, so it is only ever inserted via textContent.
+
+function parseCSV(text) {
+  const rows = []; let row = [], field = "", inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else inQ = false; }
+      else field += c;
+    } else if (c === '"') inQ = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (c !== "\r") field += c;
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  if (!rows.length) return [];
+  const [head, ...body] = rows;
+  return body.filter(r => r.length === head.length)
+    .map(r => Object.fromEntries(head.map((h, i) => [h, r[i]])));
+}
+
+const $ = id => document.getElementById(id);
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  kids.forEach(k => e.append(k));
+  return e;
+}
+const safeUrl = u => /^https?:\/\//i.test(u) ? u : null;
+const fmtDate = iso => iso.slice(0, 16).replace("T", " ");
+
+let ideas = [], runs = [];
+
+function buildRuns() {
+  const byRun = new Map();
+  for (const r of ideas) {
+    if (!byRun.has(r.run_id)) byRun.set(r.run_id, { id: r.run_id, at: r.run_created_at, query: r.query, scores: [] });
+    byRun.get(r.run_id).scores.push(parseFloat(r.score));
+  }
+  runs = [...byRun.values()].sort((a, b) => a.at.localeCompare(b.at));
+}
+
+function drawChart() {
+  const box = $("chart"); box.textContent = "";
+  if (!runs.length) return;
+  const W = 900, H = 260, P = 40, ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const x = i => P + (runs.length === 1 ? (W - 2 * P) / 2 : i * (W - 2 * P) / (runs.length - 1));
+  const y = v => H - P - (v / 100) * (H - 2 * P);
+  const add = (tag, attrs, text) => {
+    const n = document.createElementNS(ns, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text) n.textContent = text;
+    svg.append(n); return n;
+  };
+  [0, 25, 50, 75, 100].forEach(v => {
+    add("line", { x1: P, x2: W - P, y1: y(v), y2: y(v), stroke: "currentColor", "stroke-opacity": .15 });
+    add("text", { x: 6, y: y(v) + 4, "font-size": 11, fill: "currentColor", "fill-opacity": .6 }, String(v));
+  });
+  const series = [["Best", r => Math.max(...r.scores), "#2457d6"], ["Average", r => r.scores.reduce((a, b) => a + b, 0) / r.scores.length, "#d6812f"]];
+  series.forEach(([name, f, color], s) => {
+    add("polyline", { points: runs.map((r, i) => `${x(i)},${y(f(r))}`).join(" "), fill: "none", stroke: color, "stroke-width": 2 });
+    runs.forEach((r, i) => add("circle", { cx: x(i), cy: y(f(r)), r: 4, fill: color }))
+      ;
+    add("text", { x: W - P - 80, y: 16 + s * 14, "font-size": 12, fill: color }, name);
+  });
+  runs.forEach((r, i) => {
+    if (runs.length <= 12 || i % Math.ceil(runs.length / 12) === 0)
+      add("text", { x: x(i), y: H - 14, "font-size": 10, "text-anchor": "middle", fill: "currentColor", "fill-opacity": .6 }, r.at.slice(5, 10));
+  });
+  box.append(svg);
+}
+
+function fillRunSelect() {
+  const sel = $("run"); sel.textContent = "";
+  sel.append(el("option", { value: "", textContent: "Latest run" }), el("option", { value: "all", textContent: "All runs" }));
+  [...runs].reverse().forEach(r => sel.append(el("option", { value: r.id, textContent: `${fmtDate(r.at)} — ${r.query}` })));
+}
+
+function renderIdeas() {
+  const box = $("ideas"); box.textContent = "";
+  const runSel = $("run").value, verdict = $("verdict").value, q = $("q").value.trim().toLowerCase();
+  const latest = runs.length ? runs[runs.length - 1].id : "";
+  let list = ideas.filter(r => runSel === "all" || r.run_id === (runSel || latest));
+  if (verdict) list = list.filter(r => r.verdict === verdict);
+  if (q) list = list.filter(r => [r.title, r.one_liner, r.target_icp, r.tags, r.query].join(" ").toLowerCase().includes(q));
+  list.sort((a, b) => parseFloat(b.score) - parseFloat(a.score));
+  if (!list.length) { box.append(el("p", { className: "empty", textContent: "No ideas match." })); return; }
+  list.forEach((r, i) => {
+    const d = el("details");
+    d.append(el("summary", { textContent: "Details" }));
+    [["Problem", r.problem], ["Solution", r.solution], ["Target ICP", r.target_icp], ["Monetization", r.monetization],
+     ["Distribution", r.distribution_wedge], ["MVP scope", r.mvp_scope], ["Tags", r.tags.split("|").join(", ")]]
+      .filter(([, v]) => v).forEach(([k, v]) => d.append(el("p", {}, el("strong", { textContent: k + ": " }), v)));
+    const links = r.source_urls.split("|").map(safeUrl).filter(Boolean);
+    if (links.length) {
+      const p = el("p", {}, el("strong", { textContent: "Sources: " }));
+      links.forEach((u, j) => p.append(el("a", { href: u, textContent: String(j + 1), rel: "noopener noreferrer" }), j < links.length - 1 ? ", " : ""));
+      d.append(p);
+    }
+    box.append(el("div", { className: "card" },
+      el("div", { className: "row" },
+        el("h3", { textContent: `${i + 1}. ${r.title}` }),
+        el("span", { className: "score", textContent: `${r.score}/100` })),
+      el("span", { className: "badge " + r.verdict, textContent: r.verdict.replace("_", " ") }),
+      el("p", { textContent: r.one_liner }), d));
+  });
+}
+
+async function main() {
+  let text;
+  try {
+    const resp = await fetch("data/ideas.csv", { cache: "no-cache" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    text = await resp.text();
+  } catch (e) { $("meta").textContent = "Could not load data/ideas.csv: " + e.message; return; }
+  ideas = parseCSV(text);
+  if (!ideas.length) { $("meta").textContent = "No data yet. The first scheduled crawl will populate this page."; return; }
+  buildRuns();
+  const last = runs[runs.length - 1];
+  $("meta").textContent = `${ideas.length} ideas across ${runs.length} runs. Last updated ${fmtDate(last.at)} UTC.`;
+  drawChart(); fillRunSelect(); renderIdeas();
+  ["run", "verdict"].forEach(id => $(id).addEventListener("change", renderIdeas));
+  $("q").addEventListener("input", renderIdeas);
+}
+main();
