@@ -11,7 +11,7 @@ import uvicorn
 
 from openmind.config import get_settings
 from openmind.criteria import list_criteria
-from openmind.export import export_history_csv
+from openmind.export import export_history_csv, export_sources_json
 from openmind.models import CrawlRequest, SourceType
 from openmind.pipeline import run_discovery_pipeline
 from openmind.presets import evaluate_idea_with_preset
@@ -30,15 +30,17 @@ def build_parser() -> argparse.ArgumentParser:
     crawl_p.add_argument(
         "--sources",
         nargs="+",
-        default=["hackernews", "reddit"],
+        default=None,
+        help="Override the enabled sources from the `sources` table",
         choices=[s.value for s in SourceType],
     )
     crawl_p.add_argument(
         "--subreddits",
         nargs="*",
-        default=["SaaS", "Entrepreneur", "smallbusiness"],
+        default=None,
+        help="Override subreddits from the reddit source config",
     )
-    crawl_p.add_argument("--rss-urls", nargs="*", default=[])
+    crawl_p.add_argument("--rss-urls", nargs="*", default=None)
     crawl_p.add_argument("--limit", type=int, default=15)
     crawl_p.add_argument("--max-ideas", type=int, default=5)
     crawl_p.add_argument("--preset", default="bootstrapped_micro_saas")
@@ -56,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Fail instead of exporting from the local SQLite fallback (use in CI)",
     )
+
+    sub.add_parser("sources", help="List crawl sources stored in the database")
 
     sub.add_parser("criteria", help="Print all analytical criteria definitions")
     sub.add_parser("presets", help="List built-in and saved selection presets")
@@ -92,6 +96,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {p.description}")
         return 0
 
+    if args.command == "sources":
+        stats = db.source_stats()
+        for src in db.list_sources():
+            n = stats.get(src.id, {}).get("signals", 0)
+            print(f"[{src.id}] {src.name} ({'enabled' if src.enabled else 'disabled'}) signals={n}")
+        return 0
+
     if args.command == "export-csv":
         if args.require_d1 and db.backend != "d1":
             print("Cloudflare D1 is not configured or unreachable; refusing to export.", file=sys.stderr)
@@ -102,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")
+        sources_out = args.out.with_name("sources.json")
+        sources_out.write_text(export_sources_json(db), encoding="utf-8")
         print(f"Exported {count} ideas from {db.backend} to {args.out}")
         return 0
 
@@ -118,11 +131,23 @@ def main(argv: list[str] | None = None) -> int:
         if preset is None:
             print(f"Unknown preset '{args.preset}'.", file=sys.stderr)
             return 1
+        db_sources = db.list_sources()
+        by_id = {s.id: s for s in db_sources}
+        source_ids = args.sources or [s.id for s in db_sources if s.enabled]
+        if not source_ids:
+            print("No enabled sources in the `sources` table.", file=sys.stderr)
+            return 1
+        subreddits = args.subreddits
+        if subreddits is None:
+            subreddits = by_id["reddit"].config.get("subreddits") if "reddit" in by_id else None
+        rss_urls = args.rss_urls
+        if rss_urls is None:
+            rss_urls = by_id["rss"].config.get("rss_urls") if "rss" in by_id else None
         req = CrawlRequest(
             query=args.query,
-            sources=[SourceType(s) for s in args.sources],
-            subreddits=args.subreddits,
-            rss_urls=args.rss_urls,
+            sources=[SourceType(s) for s in source_ids],
+            subreddits=subreddits or ["SaaS", "Entrepreneur", "smallbusiness"],
+            rss_urls=rss_urls or [],
             limit_per_source=args.limit,
             preset_id=args.preset,
             max_ideas=args.max_ideas,

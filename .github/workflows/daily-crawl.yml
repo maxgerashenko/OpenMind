@@ -5,7 +5,7 @@ name: Daily crawl and publish
 #
 # NOTE: this bot commit straight to main is an intentional exception to the
 # "never commit directly to main" rule in AGENTS.md. It only ever touches
-# docs/data/ideas.csv (generated data, no secrets).
+# docs/data/ideas.csv and docs/data/sources.json (generated data, no secrets).
 
 on:
   schedule:
@@ -50,7 +50,7 @@ jobs:
         run: |
           git config user.name "openmind-bot"
           git config user.email "openmind-bot@users.noreply.github.com"
-          git add docs/data/ideas.csv
+          git add docs/data/ideas.csv docs/data/sources.json
           if git diff --cached --quiet; then echo "No data change."; exit 0; fi
           git commit -m "chore(data): daily crawl export $(date -u +%F)"
           git pull --rebase origin main

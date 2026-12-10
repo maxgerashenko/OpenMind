@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import worker, { evaluate } from "../src/index.js";
+import worker, { evaluate, loadSources } from "../src/index.js";
 import presets from "../src/presets.json" with { type: "json" };
 
 test("evaluate: all 10s select, all 1s reject", () => {
@@ -19,4 +19,17 @@ test("rejects writes and restricts CORS", async () => {
   assert.equal(ok.headers.get("Access-Control-Allow-Origin"), env.ALLOWED_ORIGIN);
   const bad = await worker.fetch(new Request("https://w/api/health", { headers: { Origin: "https://evil.example" } }), env);
   assert.equal(bad.headers.get("Access-Control-Allow-Origin"), null);
+});
+
+test("loadSources joins sources with per-source signal counts", async () => {
+  const tables = {
+    "FROM sources": [{ id: "hackernews", name: "Hacker News", description: "d", url: "u", enabled: 1 },
+                     { id: "web", name: "DuckDuckGo", description: "d", url: "u", enabled: 0 }],
+    "FROM signals": [{ source: "hackernews", n: 7, last: "2026-12-10T00:00:00Z" }],
+    "FROM runs": [{ query: "pain" }],
+  };
+  const db = { prepare: sql => ({ all: async () => ({ results: tables[Object.keys(tables).find(k => sql.includes(k))] }) }) };
+  const out = await loadSources(db);
+  assert.equal(out.query, "pain");
+  assert.deepEqual(out.sources.map(s => [s.id, s.enabled, s.signals]), [["hackernews", true, 7], ["web", false, 0]]);
 });

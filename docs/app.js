@@ -126,7 +126,43 @@ async function loadCsv() {
   return parseCSV(await resp.text());
 }
 
+async function loadSources() {
+  try {
+    if (!API_URL) throw new Error("no API configured");
+    const resp = await fetch(API_URL + "/api/sources", { signal: AbortSignal.timeout(8000) });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    return await resp.json();
+  } catch (e) {
+    const resp = await fetch("data/sources.json", { cache: "no-cache" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    return await resp.json();
+  }
+}
+
+async function renderSources() {
+  const box = $("sources");
+  try {
+    const data = await loadSources();
+    $("sources-meta").textContent = data.query
+      ? `Current crawl query: "${data.query}". Signals are the raw posts and pages collected so far.`
+      : "Where the crawler looks for pain points.";
+    box.textContent = "";
+    for (const s of data.sources) {
+      const link = safeUrl(s.url);
+      box.append(el("div", { className: "card" },
+        el("div", { className: "row" },
+          link ? el("h3", {}, el("a", { href: link, textContent: s.name, rel: "noopener noreferrer" })) : el("h3", { textContent: s.name }),
+          el("span", { className: "score", textContent: `${s.signals} signals` })),
+        el("span", { className: "badge " + (s.enabled ? "selected" : "rejected"), textContent: s.enabled ? "in use" : "not in use" }),
+        el("p", { textContent: s.description })));
+    }
+  } catch (e) {
+    box.textContent = "Could not load sources: " + e.message;
+  }
+}
+
 async function main() {
+  renderSources();
   let source = "live";
   try {
     if (!API_URL) throw new Error("no API configured");
