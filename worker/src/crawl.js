@@ -1,4 +1,8 @@
-// "Run crawl now": the Worker asks GitHub to start the existing crawl workflow (workflow_dispatch).
+// "Run crawl now" has two backends, chosen by the Worker variable CRAWL_BACKEND:
+//   "mac" (default): pull-based. The Worker only writes a "crawl requested" flag into the D1
+//     settings table; a launchd job on Max's Mac polls D1, runs the crawl and writes its state back.
+//     Nothing connects to the Mac, so no tunnel is needed. If the Mac is off, the request waits.
+//   "github": the Worker asks GitHub to start the crawl workflow (workflow_dispatch).
 // The GitHub token lives only in the Worker secret GITHUB_TOKEN (fine-grained, Actions: write on this
 // one repo). It is never sent to the browser. Only allowlisted editors reach these functions.
 export const WORKFLOW_FILE = "daily-crawl.yml";
@@ -52,10 +56,11 @@ export function mapRun(r) {
   };
 }
 
-export async function getCrawlStatus(env, fetchImpl = fetch) {
+export async function getCrawlStatus(env, fetchImpl = fetch, db = env.DB) {
+  if (backendOf(env) === "mac") return { configured: true, backend: "mac", ...mapMac(await readSettings(db)) };
   if (!env.GITHUB_TOKEN) return { configured: false, run: null };
   const data = await gh(env, fetchImpl, "GET", "/runs?per_page=1");
-  return { configured: true, run: mapRun(data?.workflow_runs?.[0]) };
+  return { configured: true, backend: "github", run: mapRun(data?.workflow_runs?.[0]) };
 }
 
 export function cleanQuery(q) {
@@ -69,6 +74,7 @@ export function cleanQuery(q) {
 
 // One run at a time: refuse while a run is queued/in progress or one was started in the last minute.
 export async function startCrawl(env, db, body, email, fetchImpl = fetch, now = Date.now()) {
+  if (backendOf(env) === "mac") return startMacCrawl(db, body, email, now);
   const query = cleanQuery(body?.query);
   const latest = mapRun((await gh(env, fetchImpl, "GET", "/runs?per_page=1"))?.workflow_runs?.[0]);
   if (latest?.state === "running") throw new CrawlError("A crawl is already running. Wait for it to finish.", 409);
@@ -80,4 +86,48 @@ export async function startCrawl(env, db, body, email, fetchImpl = fetch, now = 
   await gh(env, fetchImpl, "POST", "/dispatches", { ref: "main", inputs: query ? { query } : {} });
   console.log("crawl dispatched by", email);
   return { started: true, query, state: "running" };
+}
+
+// ---------- Mac backend: state lives in the settings table (see src/openmind/macrunner.py) ----------
+const MAC_ONLINE_MS = 15 * 60_000; // the Mac polls every ~5 minutes
+const MAC_STALE_RUN_MS = 3 * 3600_000; // a "running" state this old means the Mac died mid-run
+
+export const backendOf = env => (env.CRAWL_BACKEND === "github" ? "github" : "mac");
+
+async function readSettings(db) {
+  const r = await db.prepare("SELECT key, value FROM settings WHERE key IN ('crawl_request','mac_runner','mac_heartbeat')").all();
+  const out = {};
+  for (const row of r.results ?? []) out[row.key] = row.value;
+  const json = k => { try { const v = JSON.parse(out[k] || ""); return v && typeof v === "object" ? v : null; } catch { return null; } };
+  return { request: json("crawl_request"), runner: json("mac_runner"), heartbeat: out.mac_heartbeat || null };
+}
+
+// waiting = requested, not picked up yet; running; finished; failed. mac_online = heartbeat in the last 15 minutes.
+export function mapMac({ request, runner, heartbeat }, now = Date.now()) {
+  const age = t => (t ? now - Date.parse(t) : Infinity);
+  const online = age(heartbeat) < MAC_ONLINE_MS;
+  const base = { mac_online: online, mac_last_seen: heartbeat };
+  if (runner?.state === "running" && age(runner.updated_at) < MAC_STALE_RUN_MS)
+    return { ...base, run: { state: "running", event: runner.trigger, started_at: runner.started_at, updated_at: runner.updated_at } };
+  if (request?.requested_at)
+    return { ...base, run: { state: "waiting", event: "requested", started_at: request.requested_at, updated_at: request.requested_at } };
+  if (!runner?.state) return { ...base, run: null };
+  const stale = runner.state === "running";
+  return { ...base, run: {
+    state: stale ? "failed" : runner.state, event: runner.trigger, started_at: runner.started_at, updated_at: runner.updated_at,
+    ...(stale ? { error: "The Mac stopped reporting during this run." } : runner.error ? { error: String(runner.error).slice(0, 300) } : {}),
+  } };
+}
+
+export async function startMacCrawl(db, body, email, now = Date.now()) {
+  const query = cleanQuery(body?.query);
+  const s = await readSettings(db);
+  const cur = mapMac(s, now).run;
+  if (cur?.state === "running") throw new CrawlError("A crawl is already running on the Mac. Wait for it to finish.", 409);
+  if (cur?.state === "waiting") throw new CrawlError("A crawl is already requested and waiting for the Mac.", 409);
+  const value = JSON.stringify({ requested_at: new Date(now).toISOString(), requested_by: email, query });
+  await db.prepare("INSERT INTO settings (key, value) VALUES ('crawl_request', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(value).run();
+  console.log("crawl requested by", email);
+  return { started: true, query, state: "waiting", mac_online: mapMac(s, now).mac_online };
 }

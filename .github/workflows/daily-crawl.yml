@@ -1,15 +1,12 @@
 name: Daily crawl and publish
 
-# Crawls and stores results in Cloudflare D1 (history = old + new). Data is no longer exported
+# Manual fallback. Crawls and stores results in Cloudflare D1 (history = old + new). Data is no longer exported
 # or committed: the site reads it from the Worker after Google sign-in.
 
 on:
-  schedule:
-    # 1:00 AM America/New_York all year. GitHub cron is UTC only, so run at both
-    # 05:00 UTC (EDT) and 06:00 UTC (EST); the `gate` job lets only the one that
-    # lands in New York hour 1 proceed. Scheduled runs can start a few minutes late.
-    - cron: "0 5 * * *"
-    - cron: "0 6 * * *"
+  # The nightly 1:00 AM New York crawl now runs on Max's Mac (scripts/mac/). This workflow stays as a
+  # manual fallback (Actions tab > Run workflow). To bring the GitHub schedule back, add:
+  #   schedule: [{cron: "0 5 * * *"}, {cron: "0 6 * * *"}]   (the gate job below picks NY hour 1)
   workflow_dispatch:
     inputs:
       query:

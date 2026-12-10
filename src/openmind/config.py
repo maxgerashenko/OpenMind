@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    llm_provider: Literal["heuristic", "gemini", "openai", "ollama"] = "heuristic"
+    llm_provider: Literal["heuristic", "gemini", "openai", "ollama", "claude_code"] = "heuristic"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     openai_api_key: str = ""
@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1"
+
+    # "claude_code": the local `claude` CLI (Claude Code) in non-interactive mode, on your
+    # Claude subscription. Empty model = whatever the CLI defaults to.
+    claude_bin: str = "claude"
+    claude_model: str = ""
+    claude_timeout: float = 300.0
 
     db_path: Path = Path("data/openmind.db")
     # Cloudflare D1 (optional). When all three are set, D1 is the primary store and

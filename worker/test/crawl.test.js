@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
 import { resetKeyCache } from "../src/auth.js";
-import { cleanQuery, mapRun } from "../src/crawl.js";
+import { cleanQuery, mapRun, mapMac } from "../src/crawl.js";
 
 const ORIGIN = "https://maxgerashenko.github.io";
 const CLIENT = "client-123.apps.googleusercontent.com";
@@ -32,7 +32,7 @@ function setup({ runs = [], ghStatus = 200, lastTrigger = null, secret = "ghp_se
     if (init.method === "POST") return new Response(null, { status: 204 });
     return new Response(JSON.stringify({ workflow_runs: runs }));
   };
-  const env = { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: "me@example.com", DB: db, ...(secret ? { GITHUB_TOKEN: secret } : {}) };
+  const env = { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: "me@example.com", CRAWL_BACKEND: "github", DB: db, ...(secret ? { GITHUB_TOKEN: secret } : {}) };
   return { env, gh, store, call: async (method, path, tok, body) => {
     resetKeyCache();
     return worker.fetch(new Request("https://w" + path, { method, headers: { Origin: ORIGIN, ...(tok ? { Authorization: "Bearer " + tok } : {}), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env, {}, fetchImpl);
@@ -97,4 +97,52 @@ test("status maps GitHub runs to running / finished / failed and needs sign-in",
   assert.deepEqual([ok.configured, ok.run.state, ok.run.event], [true, "failed", "schedule"]);
   const off = await (await setup({ secret: null }).call("GET", "/api/crawl/status", await token())).json();
   assert.equal(off.configured, false);
+});
+
+// ---- Mac backend (default): the Worker only writes/reads settings rows; no GitHub, no tunnel ----
+function macSetup(initial = {}) {
+  const store = new Map(Object.entries(initial));
+  const db = { prepare: sql => ({
+    all: async () => ({ results: [...store].map(([key, value]) => ({ key, value })) }),
+    bind: v => ({ run: async () => { store.set("crawl_request", v); return {}; } }),
+  }) };
+  const env = { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: "me@example.com", DB: db };
+  let calls = 0;
+  return { store, calls: () => calls, call: async (method, path, tok, body) => {
+    resetKeyCache();
+    const fetchImpl = async url => { calls++; return new Response(JSON.stringify({ keys: [jwk] })); };
+    return worker.fetch(new Request("https://w" + path, { method, headers: { Origin: ORIGIN, ...(tok ? { Authorization: "Bearer " + tok } : {}), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env, {}, fetchImpl);
+  } };
+}
+const ago = ms => new Date(Date.now() - ms).toISOString();
+
+test("mac backend: Run crawl writes a request flag and never calls GitHub", async () => {
+  const t = macSetup();
+  const r = await t.call("POST", "/api/crawl", await token(), { query: " invoicing  pain " });
+  assert.equal(r.status, 202);
+  const body = await r.json();
+  assert.deepEqual([body.state, body.mac_online], ["waiting", false]);
+  const req = JSON.parse(t.store.get("crawl_request"));
+  assert.equal(req.query, "invoicing pain");
+  assert.ok(req.requested_at);
+  const st = await (await t.call("GET", "/api/crawl/status", await token())).json();
+  assert.deepEqual([st.configured, st.backend, st.run.state, st.mac_online], [true, "mac", "waiting", false]);
+});
+
+test("mac backend: one at a time, online flag, finished/failed/stale states", async () => {
+  const waiting = macSetup({ crawl_request: JSON.stringify({ requested_at: ago(1000) }) });
+  assert.equal((await waiting.call("POST", "/api/crawl", await token(), {})).status, 409);
+  const running = macSetup({ mac_runner: JSON.stringify({ state: "running", updated_at: ago(60_000) }), mac_heartbeat: ago(60_000) });
+  assert.equal((await running.call("POST", "/api/crawl", await token(), {})).status, 409);
+  const s = await (await running.call("GET", "/api/crawl/status", await token())).json();
+  assert.deepEqual([s.run.state, s.mac_online], ["running", true]);
+  const done = mapMac({ runner: { state: "finished", updated_at: "2026-12-10T06:10:00Z" }, request: null, heartbeat: null });
+  assert.equal(done.run.state, "finished");
+  const failed = mapMac({ runner: { state: "failed", error: "boom" }, request: null, heartbeat: null });
+  assert.deepEqual([failed.run.state, failed.run.error], ["failed", "boom"]);
+  const stale = mapMac({ runner: { state: "running", updated_at: ago(4 * 3600_000) }, request: null, heartbeat: null });
+  assert.equal(stale.run.state, "failed");
+  assert.equal(mapMac({ request: null, runner: null, heartbeat: null }).run, null);
+  // Mac gone for 20 minutes: request stays waiting, mac_online false.
+  assert.equal(mapMac({ request: { requested_at: ago(1000) }, runner: null, heartbeat: ago(20 * 60_000) }).mac_online, false);
 });

@@ -200,7 +200,7 @@ table.rank.flat tbody tr{cursor:default}table.rank.flat tbody tr:hover{backgroun
 @media(max-width:820px){.menu{top:0}.menu .brand{margin:0 .4rem 0 0}}
 
 .crawlc{position:sticky;right:0;background:var(--bg);padding-left:.5rem;display:inline-flex;gap:.6rem;align-items:center;margin-right:.4rem}
-.cstat{font-size:.82rem;color:var(--muted)}a.cstat{text-decoration:underline}.cstat.running{color:var(--warn)}.cstat.failed{color:var(--bad)}.cstat.finished{color:var(--ok,var(--muted))}
+.cstat{font-size:.82rem;color:var(--muted)}a.cstat{text-decoration:underline}.cstat.running,.cstat.waiting{color:var(--warn)}.cstat.failed{color:var(--bad)}.cstat.finished{color:var(--ok,var(--muted))}
 .overlay{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.35);display:grid;place-items:center;padding:1rem}
 .dlg{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:var(--r);padding:1.2rem;max-width:26rem;width:100%;display:grid;gap:.7rem}.dlg h3{margin:0}
 .dlgl{display:grid;gap:.3rem;font-weight:600;font-size:.9rem}.dlgl input{font:inherit;font-weight:400;padding:.5rem;border:1px solid var(--line);border-radius:var(--r);background:var(--bg);color:var(--ink)}

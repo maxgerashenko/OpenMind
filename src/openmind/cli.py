@@ -64,6 +64,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail instead of exporting from the local SQLite fallback (use in CI)",
     )
 
+    mac_p = sub.add_parser(
+        "mac-run",
+        help="Poll D1 for a requested or due crawl and run it (called by launchd on a Mac)",
+    )
+    mac_p.add_argument("--force", action="store_true", help="Run a crawl now, ignoring the schedule")
+
     sub.add_parser("sources", help="List crawl sources stored in the database")
     sub.add_parser(
         "backfill-inputs",
@@ -118,6 +124,24 @@ def main(argv: list[str] | None = None) -> int:
             f"Backfilled {done['runs']} run(s): {done['signal_inputs']} signal inputs, "
             f"{done['idea_inputs']} idea inputs ({db.backend})."
         )
+        return 0
+
+    if args.command == "mac-run":
+        from openmind.macrunner import run_once
+
+        if db.backend != "d1":
+            print("Cloudflare D1 is not configured or unreachable; the site would not see this run.", file=sys.stderr)
+            return 1
+
+        def crawl(query: str | None) -> str | None:
+            db.backfill_inputs()
+            code = main(["crawl", *([query] if query else [])])
+            if code:
+                raise RuntimeError(f"crawl exited with code {code}")
+            latest = db.list_runs(limit=1)
+            return latest[0].id if latest else None
+
+        print(run_once(db, crawl, force=args.force))
         return 0
 
     if args.command == "export-csv":

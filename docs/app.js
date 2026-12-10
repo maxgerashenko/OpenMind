@@ -94,14 +94,14 @@ async function write(fn, okMsg) {
   catch (e) { await reload(); toast(e.message); return null; }
 }
 
-/* ---------- Run crawl: starts the crawl workflow through the Worker; status comes from GitHub ---------- */
+/* ---------- Run crawl: the Worker leaves a request in D1; the Mac picks it up (or GitHub runs it, if configured) ---------- */
 const crawl = { info: null, error: "", open: false, query: "", busy: false, timer: null };
-const CRAWL_LABEL = { running: "Crawl running…", finished: "Last crawl finished", failed: "Last crawl failed" };
+const CRAWL_LABEL = { waiting: "Waiting for the Mac…", running: "Crawl running…", finished: "Last crawl finished", failed: "Last crawl failed" };
 async function loadCrawl() {
   try { crawl.info = await api("GET", "/api/crawl/status"); crawl.error = ""; }
   catch (e) { crawl.error = e.message; }
   clearTimeout(crawl.timer);
-  if (crawl.info?.run?.state === "running" && canEdit()) crawl.timer = setTimeout(loadCrawl, 20000);
+  if (["running", "waiting"].includes(crawl.info?.run?.state) && canEdit()) crawl.timer = setTimeout(loadCrawl, 20000);
   render();
 }
 async function startCrawl() {
@@ -109,18 +109,20 @@ async function startCrawl() {
   try {
     await api("POST", "/api/crawl", crawl.query.trim() ? { query: crawl.query.trim() } : {});
     crawl.open = false; crawl.query = "";
-    crawl.info = { configured: true, run: { state: "running", event: "workflow_dispatch" } };
-    toast("Crawl started. It usually takes a few minutes; the status updates here.");
+    await loadCrawl();
+    toast(crawl.info?.backend === "mac"
+      ? (crawl.info.mac_online ? "Crawl requested. Your Mac picks it up within a few minutes." : "Crawl requested. Your Mac is not online right now; it starts when the Mac is on and awake.")
+      : "Crawl started. It usually takes a few minutes; the status updates here.");
     clearTimeout(crawl.timer); crawl.timer = setTimeout(loadCrawl, 8000);
   } catch (e) { toast(e.message); }
   crawl.busy = false; render();
 }
 function CrawlControl() {
-  const run = crawl.info?.run, running = run?.state === "running", off = crawl.info && !crawl.info.configured;
-  const status = off ? "Run crawl is not set up yet" : crawl.error ? "Status unavailable" : run ? (CRAWL_LABEL[run.state] + (run.state !== "running" && run.updated_at ? " · " + fmtDateTime(run.updated_at) : "")) : null;
+  const run = crawl.info?.run, running = run?.state === "running" || run?.state === "waiting", off = crawl.info && !crawl.info.configured;
+  const status = off ? "Run crawl is not set up yet" : crawl.error ? "Status unavailable" : run ? (CRAWL_LABEL[run.state] + (run.state === "waiting" && crawl.info.mac_online === false ? " (Mac offline)" : "") + (!["running", "waiting"].includes(run.state) && run.updated_at ? " · " + fmtDateTime(run.updated_at) : "")) : null;
   return h("span", { class: "crawlc" },
     status ? (run?.url ? h("a", { class: "cstat " + (run.state || ""), href: run.url, target: "_blank", rel: "noopener noreferrer", title: "Open the run on GitHub" }, status) : h("span", { class: "cstat " + (run?.state || "") }, status)) : null,
-    h("button", { class: "btn sm", disabled: running || off || crawl.busy, title: off ? "The GitHub token has not been added to the Worker yet" : running ? "A crawl is already running" : "Start a crawl now", onclick: () => { crawl.open = true; render(); } }, running ? "Running…" : "Run crawl"));
+    h("button", { class: "btn sm", disabled: running || off || crawl.busy, title: off ? "The GitHub token has not been added to the Worker yet" : running ? "A crawl is already requested or running" : "Start a crawl now", onclick: () => { crawl.open = true; render(); } }, run?.state === "waiting" ? "Requested…" : running ? "Running…" : "Run crawl"));
 }
 function CrawlDialog() {
   if (!crawl.open) return null;
@@ -129,7 +131,7 @@ function CrawlDialog() {
   return h("div", { class: "overlay", onclick: e => { if (e.target === e.currentTarget) close(); } },
     h("div", { class: "dlg", role: "dialog", "aria-label": "Run crawl" },
       h("h3", {}, "Run a crawl now"),
-      h("p", { class: "sub" }, "Collects new signals from the active sources, scores them and saves a new run. Only one crawl can run at a time."),
+      h("p", { class: "sub" }, "Collects new signals from the active sources, scores them and saves a new run. Only one crawl can run at a time. If the crawl runs on your Mac, it starts when the Mac is on and awake."),
       h("label", { class: "dlgl" }, "Search query (optional)",
         h("input", { type: "text", maxlength: 300, value: crawl.query, placeholder: q ? "Default: " + q : "Use the saved default query", oninput: e => { crawl.query = e.target.value; } })),
       h("p", { class: "fine" }, "Leave it empty to use the saved query. A query typed here applies to this run only."),
