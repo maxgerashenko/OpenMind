@@ -11,8 +11,13 @@ build/
 *.db
 *.sqlite
 *.sqlite3
-data/
+/data/
 
 # Testing / caches
 .pytest_cache/
 .ruff_cache/
+
+# Published site data (only the exported CSV)
+!docs/data/
+docs/data/*
+!docs/data/ideas.csv
