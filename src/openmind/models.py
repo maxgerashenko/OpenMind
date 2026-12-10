@@ -25,6 +25,27 @@ class SourceType(str, Enum):
     REDDIT = "reddit"
     WEB_SEARCH = "web"
     RSS = "rss"
+    # Marketplace listings: what small software businesses are for sale (niche, price, revenue).
+    # These are supply/price signals, NOT user-pain posts; see SignalKind.
+    EMPIRE_FLIPPERS = "empireflippers"
+    BUSINESSES_FOR_SALE = "businessesforsale"
+    MICRONS = "microns"
+    BUY_MICRO_STARTUPS = "buymicrostartups"
+    # Founder-interview podcast episodes (config.rss_urls on the source row).
+    PODCAST = "podcast"
+
+
+class SignalKind:
+    """Value of RawSignal.metadata["signal_kind"]; absent means PAIN (community posts)."""
+
+    PAIN = "pain"
+    LISTING = "listing"  # a business/app for sale: niche, price, revenue
+    INTERVIEW = "interview"  # a founder interview / podcast episode
+
+
+def is_pain_signal(signal: "RawSignal") -> bool:
+    """Only community posts may feed pain-point extraction; listings and interviews may not."""
+    return signal.metadata.get("signal_kind", SignalKind.PAIN) == SignalKind.PAIN
 
 
 class SelectionVerdict(str, Enum):
@@ -161,6 +182,8 @@ class CrawlRequest(BaseModel):
         default_factory=lambda: ["SaaS", "Entrepreneur", "smallbusiness"]
     )
     rss_urls: list[str] = Field(default_factory=list)
+    # Per-source config from the `sources` table, keyed by source id (e.g. podcast rss_urls).
+    source_config: dict[str, dict[str, Any]] = Field(default_factory=dict)
     limit_per_source: int = Field(default=15, ge=1, le=50)
     preset_id: str = "bootstrapped_micro_saas"
     max_ideas: int = Field(default=5, ge=1, le=15)

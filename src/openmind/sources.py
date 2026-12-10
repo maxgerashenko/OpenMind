@@ -35,6 +35,54 @@ SEED_ROWS: list[tuple[Any, ...]] = [
      "", 0, json.dumps({"rss_urls": []}), _SEED_AT),
 ]
 
+_MKT_AT = "2026-12-10T10:30:00+00:00"
+_LISTING = (" Listings are for-sale businesses (niche, price, revenue), not user pain posts: "
+            "they are stored as raw signals but excluded from pain-point extraction.")
+_JS = " Disabled: listings are rendered client-side with JavaScript; this crawler does not run a browser."
+_BLOCKED = (" Disabled: the site serves a bot challenge / 403 to automated clients; "
+            "OpenMind does not bypass anti-bot protection.")
+
+# Marketplace and founder-content sources added after probing each site's robots.txt and page
+# (2026-12-10). Enabled = a crawler exists and was verified against the live page.
+MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
+    ("empireflippers", "Empire Flippers (apps)", "Vetted app businesses for sale." + _LISTING,
+     "https://empireflippers.com/marketplace/application-businesses-for-sale/", 1, "{}", _MKT_AT),
+    ("businessesforsale", "BusinessesForSale (apps)",
+     "Apps for sale; page exposes titles and links only (price/profit only when in the title)." + _LISTING,
+     "https://www.businessesforsale.com/search/apps-for-sale", 1, "{}", _MKT_AT),
+    ("microns", "Microns.io", "Micro-startups for sale (home page 'latest' cards)." + _LISTING,
+     "https://www.microns.io/", 1, "{}", _MKT_AT),
+    ("buymicrostartups", "BuyMicroStartups",
+     "Micro-startups for sale, Stripe-verified revenue. robots.txt: Content-Signal ai-train=no, "
+     "so listing facts are stored for research only." + _LISTING,
+     "https://www.buymicrostartups.com/marketplace", 1, "{}", _MKT_AT),
+    ("podcast", "Nathan Latka - The Top podcast",
+     "Founder interview episodes (RSS). Interviews, not pain posts: excluded from pain-point extraction.",
+     "https://nathanlatkathetop.libsyn.com/", 1,
+     json.dumps({"rss_urls": ["https://nathanlatkathetop.libsyn.com/rss"]}), _MKT_AT),
+    ("acquire", "Acquire.com (mobile apps)", "Startup marketplace." + _JS,
+     "https://acquire.com/mobile-apps-for-sale/", 0, "{}", _MKT_AT),
+    ("flippa", "Flippa", "Business marketplace; robots.txt allows search pages." + _JS,
+     "https://flippa.com/search", 0, "{}", _MKT_AT),
+    ("dealslide", "DealSlide (mobile apps)", "Mobile apps for sale." + _BLOCKED,
+     "https://dealslide.com/mobile-apps-for-sale", 0, "{}", _MKT_AT),
+    ("bizbuysell", "BizBuySell (software & apps)", "Business-for-sale marketplace." + _BLOCKED,
+     "https://www.bizbuysell.com/software-and-app-companies-for-sale/", 0, "{}", _MKT_AT),
+    ("appacquire", "AppAcquire", "App marketplace." + _BLOCKED,
+     "https://appacquire.com/", 0, "{}", _MKT_AT),
+    ("trustmrr", "TrustMRR", "Verified-revenue startup directory." + _BLOCKED,
+     "https://trustmrr.com/", 0, "{}", _MKT_AT),
+    ("starterstory", "Starter Story", "Founder case studies and ideas. Disabled: content sits behind a login wall.",
+     "https://www.starterstory.com/home", 0, "{}", _MKT_AT),
+    ("ycombinator", "YC company directory",
+     "Disabled: directory is JavaScript-rendered and robots.txt disallows /companies?* query URLs.",
+     "https://www.ycombinator.com/companies", 0, "{}", _MKT_AT),
+    ("buildinpublic", "Build in Public (projects)",
+     "Public maker project list; robots.txt allows it. Disabled: no parser written yet (launch list, not sales listings).",
+     "https://buildinpublic.com/projects", 0, "{}", _MKT_AT),
+]
+SEED_ROWS += MARKETPLACE_SEED_ROWS
+
 
 class Source(BaseModel):
     id: str

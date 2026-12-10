@@ -155,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
             sources=[SourceType(s) for s in source_ids],
             subreddits=subreddits or ["SaaS", "Entrepreneur", "smallbusiness"],
             rss_urls=rss_urls or [],
+            source_config={s.id: s.config for s in db_sources},
             limit_per_source=args.limit,
             preset_id=args.preset,
             max_ideas=args.max_ideas,
