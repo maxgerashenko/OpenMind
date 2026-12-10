@@ -53,21 +53,29 @@ def deduplicate_signals(signals: Iterable[RawSignal]) -> list[RawSignal]:
     return unique
 
 
-async def crawl_sources(
+async def crawl_sources_with_report(
     request: CrawlRequest,
     user_agent: str,
     timeout: float = 20.0,
     crawlers: dict[SourceType, BaseCrawler] | None = None,
-) -> list[RawSignal]:
-    """Run all requested source crawlers concurrently and return deduplicated signals."""
+) -> tuple[list[RawSignal], list[dict[str, object]]]:
+    """Crawl all requested sources; return deduplicated signals plus a per-source outcome.
+
+    Outcome rows: {source_id, status, signal_count, error}. Status is `ok`, `partial` (signals
+    came back but some requests failed), `empty` (no error, no signals) or `failed`.
+    """
     active_crawlers = crawlers or build_crawlers(user_agent=user_agent, timeout=timeout)
 
+    used: list[tuple[SourceType, BaseCrawler]] = []
     async with httpx.AsyncClient() as client:
         tasks = []
         for source in request.sources:
             crawler = active_crawlers.get(source)
             if crawler is None:
                 continue
+            if hasattr(crawler, "errors"):
+                crawler.errors = []
+            used.append((source, crawler))
             tasks.append(
                 crawler.crawl(
                     client=client,
@@ -81,7 +89,43 @@ async def crawl_sources(
         batches = await asyncio.gather(*tasks, return_exceptions=True)
 
     collected: list[RawSignal] = []
-    for batch in batches:
+    raised: dict[SourceType, str] = {}
+    for (source, _), batch in zip(used, batches):
         if isinstance(batch, list):
             collected.extend(batch)
-    return deduplicate_signals(collected)
+        else:
+            raised[source] = str(batch)[:300] or batch.__class__.__name__
+    signals = deduplicate_signals(collected)
+
+    counts: dict[str, int] = {}
+    for sig in signals:
+        counts[sig.source.value] = counts.get(sig.source.value, 0) + 1
+    report: list[dict[str, object]] = []
+    for source, crawler in used:
+        errors = list(getattr(crawler, "errors", []) or [])
+        if source in raised:
+            errors.append(raised[source])
+        n = counts.get(source.value, 0)
+        if n and errors:
+            status = "partial"
+        elif n:
+            status = "ok"
+        elif errors:
+            status = "failed"
+        else:
+            status = "empty"
+        report.append(
+            {"source_id": source.value, "status": status, "signal_count": n, "error": "; ".join(errors)[:500]}
+        )
+    return signals, report
+
+
+async def crawl_sources(
+    request: CrawlRequest,
+    user_agent: str,
+    timeout: float = 20.0,
+    crawlers: dict[SourceType, BaseCrawler] | None = None,
+) -> list[RawSignal]:
+    """Run all requested source crawlers concurrently and return deduplicated signals."""
+    signals, _ = await crawl_sources_with_report(request, user_agent, timeout, crawlers)
+    return signals

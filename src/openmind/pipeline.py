@@ -7,7 +7,7 @@ from openmind.agents.analyzer import (
     synthesize_and_evaluate_ideas,
 )
 from openmind.config import Settings, get_settings
-from openmind.discovery import crawl_sources
+from openmind.discovery import crawl_sources_with_report
 from openmind.discovery.base import BaseCrawler
 from openmind.llm import LLMClient, build_llm_client
 from openmind.models import CrawlRequest, DiscoveryRun, SourceType, is_pain_signal
@@ -36,7 +36,7 @@ async def run_discovery_pipeline(
     db.save_run(run)
 
     try:
-        signals = await crawl_sources(
+        signals, source_report = await crawl_sources_with_report(
             request=request,
             user_agent=cfg.user_agent,
             timeout=cfg.request_timeout,
@@ -47,6 +47,12 @@ async def run_discovery_pipeline(
         db.save_signals(run.id, signals)
         run.signal_count = len(signals)
         db.save_run(run)
+        # Raw signals are stored; now record how each source did and the inputs each signal
+        # carries (pain words, upvotes, $ mentioned, listing revenue, ...).
+        db.save_run_sources(run.id, source_report)
+        db.save_signal_inputs(run.id, signals)
+        connections = db.get_hypothesis_connections()
+        db.save_run_flow(run.id, provider_label, connections)
 
         # Marketplace listings and interviews are saved above but must not be mistaken for
         # user pain: only community posts are clustered into pain points.
@@ -68,10 +74,12 @@ async def run_discovery_pipeline(
             query=request.query,
             llm_client=active_llm,
             max_ideas=request.max_ideas,
+            connections=connections,
         )
         for idea in ideas:
             idea.run_id = run.id
         db.save_ideas(run.id, ideas)
+        db.save_idea_inputs(run.id, ideas, pain_points, pain_signals)
         run.idea_count = len(ideas)
 
         run.status = "completed"

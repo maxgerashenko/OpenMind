@@ -64,6 +64,7 @@ class RedditCrawler(BaseCrawler):
                 data = resp.json()
             except Exception as exc:
                 logger.warning("Reddit crawl failed for r/%s (%s): %s", sub or "all", query, exc)
+                self.note_error(exc)
                 continue
 
             children = data.get("data", {}).get("children", [])

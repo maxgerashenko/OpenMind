@@ -1,0 +1,408 @@
+{
+  "constants": [
+    {
+      "editable": false,
+      "id": "crawl_query",
+      "label": "Crawl query",
+      "note": "Every active source is searched for this phrase. Stored in the settings table (crawl_query)."
+    },
+    {
+      "id": "pain_keywords",
+      "label": "Pain keywords",
+      "list": [
+        "alternative",
+        "automate",
+        "automation",
+        "billing",
+        "broken",
+        "clunky",
+        "compliance",
+        "excel",
+        "expensive",
+        "frustrated",
+        "frustrating",
+        "hate",
+        "hours",
+        "invoice",
+        "manual",
+        "manually",
+        "onboarding",
+        "overpriced",
+        "pain",
+        "painful",
+        "reporting",
+        "slow",
+        "spreadsheet",
+        "wasting",
+        "wish"
+      ],
+      "note": "Counted in post titles and text. They make the Pain words input."
+    },
+    {
+      "id": "budget_keywords",
+      "label": "Budget keywords",
+      "list": [
+        "accounting",
+        "agency",
+        "b2b",
+        "client",
+        "clients",
+        "compliance",
+        "crm",
+        "enterprise",
+        "erp",
+        "hubspot",
+        "invoice",
+        "pay",
+        "paying",
+        "revenue",
+        "saas",
+        "shopify",
+        "slack",
+        "subscription",
+        "team",
+        "workflow"
+      ],
+      "note": "Signs that someone pays for a fix. They make the Budget words input."
+    },
+    {
+      "id": "missing_score",
+      "label": "Missing score",
+      "note": "A missing hypothesis score counts as 5 in the weighted score and as 0 for minimum checks.",
+      "value": "counts as 5"
+    },
+    {
+      "id": "scoring_mode",
+      "label": "Scoring mode",
+      "note": "Heuristic uses the formulas on each hypothesis. With an LLM configured, the rubric anchors are used instead and input connections do not change scores."
+    },
+    {
+      "id": "schedule",
+      "label": "Schedule",
+      "note": "The crawl runs every night (GitHub Actions) and scores the new signals.",
+      "value": "Daily, 1:00 AM New York time"
+    }
+  ],
+  "dataset": {
+    "id": "signals",
+    "label": "Raw signals"
+  },
+  "hypotheses": [
+    {
+      "formula": "max(pain severity, 5.0 + 0.5 × pain words)",
+      "formula_detail": "Pain severity = 4.5 + 0.65 × pain words (max +2.5) + 0.03 × upvotes + 0.05 × comments (max +3.5), capped at 9.8.",
+      "id": "pain_urgency",
+      "name": "Pain Urgency & Frequency",
+      "terms": [
+        {
+          "default": true,
+          "effect": "+0.5 per pain word; also raises severity",
+          "input": "pain_words"
+        },
+        {
+          "default": true,
+          "effect": "+0.03 per upvote inside severity",
+          "input": "upvotes"
+        },
+        {
+          "default": true,
+          "effect": "+0.05 per comment inside severity",
+          "input": "comments"
+        }
+      ]
+    },
+    {
+      "formula": "5.2 + 0.04 × (avg upvotes + avg comments), max +4",
+      "formula_detail": "Average over the posts linked to the idea.",
+      "id": "market_demand",
+      "name": "Market Size & Demand Momentum",
+      "terms": [
+        {
+          "default": true,
+          "effect": "+0.04 per average upvote",
+          "input": "upvotes"
+        },
+        {
+          "default": true,
+          "effect": "+0.04 per average comment",
+          "input": "comments"
+        }
+      ]
+    },
+    {
+      "formula": "4.8 + 0.75 × budget words (max +4.2)",
+      "formula_detail": "Optional: +0.5 when a linked post mentions a dollar amount.",
+      "id": "willingness_to_pay",
+      "name": "Willingness to Pay & Budget",
+      "terms": [
+        {
+          "default": true,
+          "effect": "+0.75 per budget word, max +4.2",
+          "input": "budget_words"
+        },
+        {
+          "default": false,
+          "effect": "+0.5 if any dollar amount is mentioned",
+          "input": "money_mentioned"
+        }
+      ]
+    },
+    {
+      "formula": "5.5 + 1.2 if “legacy” or “overpriced” appears, else +0.3",
+      "formula_detail": "",
+      "id": "competition_moat",
+      "name": "Competitive Gap & Defensibility",
+      "terms": [
+        {
+          "default": true,
+          "effect": "+1.2 for “legacy” / “overpriced”, otherwise +0.3",
+          "input": "pain_words"
+        }
+      ]
+    },
+    {
+      "formula": "6.0 + 1.5 if the posts come from a community",
+      "formula_detail": "",
+      "id": "distribution_access",
+      "name": "Distribution & ICP Reachability",
+      "terms": [
+        {
+          "default": true,
+          "effect": "+1.5 when a community is known",
+          "input": "community"
+        }
+      ]
+    },
+    {
+      "formula": "7.4 − 0.6 if “enterprise” appears",
+      "formula_detail": "Mostly a fixed estimate; not measured from the data.",
+      "id": "build_feasibility",
+      "name": "MVP Build Feasibility & Speed",
+      "terms": [
+        {
+          "default": true,
+          "effect": "−0.6 for “enterprise”",
+          "input": "budget_words"
+        }
+      ]
+    },
+    {
+      "formula": "6.6 + 0.8 if 2 or more budget words",
+      "formula_detail": "Optional: +0.3 when a linked post mentions a dollar amount.",
+      "id": "time_to_revenue",
+      "name": "Time to First Dollar",
+      "terms": [
+        {
+          "default": true,
+          "effect": "+0.8 at 2 or more budget words",
+          "input": "budget_words"
+        },
+        {
+          "default": false,
+          "effect": "+0.3 if any dollar amount is mentioned",
+          "input": "money_mentioned"
+        }
+      ]
+    },
+    {
+      "formula": "6.2 + 1.2 if “workflow” or “reporting” appears, else +0.2",
+      "formula_detail": "",
+      "id": "retention_potential",
+      "name": "Retention & Expansion Potential",
+      "terms": [
+        {
+          "default": true,
+          "effect": "+1.2 for “workflow”",
+          "input": "budget_words"
+        },
+        {
+          "default": true,
+          "effect": "+1.2 for “reporting”",
+          "input": "pain_words"
+        }
+      ]
+    }
+  ],
+  "inputs": [
+    {
+      "description": "How many of the pain keywords (frustrated, manual, wasting, ...) a post uses.",
+      "id": "pain_words",
+      "label": "Pain words",
+      "note": "",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit",
+        "web",
+        "rss"
+      ],
+      "read_from": "post title and text",
+      "status": "collected",
+      "unit": "distinct keywords"
+    },
+    {
+      "description": "Signs that a business already spends on this: invoice, subscription, team, client, ...",
+      "id": "budget_words",
+      "label": "Budget words",
+      "note": "",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit",
+        "web",
+        "rss"
+      ],
+      "read_from": "post title and text",
+      "status": "collected",
+      "unit": "distinct keywords"
+    },
+    {
+      "description": "How many people agreed with the post.",
+      "id": "upvotes",
+      "label": "Upvotes",
+      "note": "",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit"
+      ],
+      "read_from": "post score (Hacker News points, Reddit score)",
+      "status": "collected",
+      "unit": "points"
+    },
+    {
+      "description": "How much discussion the post started.",
+      "id": "comments",
+      "label": "Comments",
+      "note": "",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit"
+      ],
+      "read_from": "comment count",
+      "status": "collected",
+      "unit": "comments"
+    },
+    {
+      "description": "Where the people with the problem gather (subreddit, forum, site).",
+      "id": "community",
+      "label": "Community",
+      "note": "",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit",
+        "web",
+        "rss"
+      ],
+      "read_from": "subreddit, forum or site of the post",
+      "status": "collected",
+      "unit": "name"
+    },
+    {
+      "description": "Dollar amounts people write in the post: what they pay today or would pay.",
+      "id": "money_mentioned",
+      "label": "$ mentioned",
+      "note": "Collected for every post. Its two formula terms are off until you connect them.",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit",
+        "web",
+        "rss",
+        "podcast"
+      ],
+      "read_from": "post title and text",
+      "status": "collected",
+      "unit": "dollar amounts"
+    },
+    {
+      "description": "Monthly revenue of small software businesses listed for sale.",
+      "id": "revenue",
+      "label": "Revenue",
+      "note": "Market context from listings. Listings are not linked to ideas, so no hypothesis reads it yet.",
+      "per_idea": false,
+      "provided_by": [
+        "empireflippers",
+        "microns",
+        "buymicrostartups"
+      ],
+      "read_from": "marketplace listings (trailing-12-month revenue is divided by 12)",
+      "status": "collected",
+      "unit": "USD per month"
+    },
+    {
+      "description": "What it costs to buy an existing business in the space (asking price).",
+      "id": "capital",
+      "label": "Capital",
+      "note": "Asking prices only. Funding raised by competitors is not collected. Listings are not linked to ideas, so no hypothesis reads it yet.",
+      "per_idea": false,
+      "provided_by": [
+        "empireflippers",
+        "microns",
+        "buymicrostartups"
+      ],
+      "read_from": "marketplace listings",
+      "status": "collected",
+      "unit": "USD asking price"
+    },
+    {
+      "description": "Ratings and review counts of the tools people use today.",
+      "id": "reviews",
+      "label": "Reviews",
+      "note": "Not yet collected: no current source exposes ratings or review counts.",
+      "per_idea": false,
+      "provided_by": [],
+      "read_from": "no source yet",
+      "status": "not_collected",
+      "unit": "rating and review count"
+    }
+  ],
+  "source_provides": {
+    "businessesforsale": [],
+    "buymicrostartups": [
+      "revenue",
+      "capital"
+    ],
+    "empireflippers": [
+      "revenue",
+      "capital"
+    ],
+    "hackernews": [
+      "pain_words",
+      "budget_words",
+      "money_mentioned",
+      "upvotes",
+      "comments",
+      "community"
+    ],
+    "microns": [
+      "revenue",
+      "capital"
+    ],
+    "podcast": [
+      "money_mentioned"
+    ],
+    "reddit": [
+      "pain_words",
+      "budget_words",
+      "money_mentioned",
+      "upvotes",
+      "comments",
+      "community"
+    ],
+    "rss": [
+      "pain_words",
+      "budget_words",
+      "money_mentioned",
+      "community"
+    ],
+    "web": [
+      "pain_words",
+      "budget_words",
+      "money_mentioned",
+      "community"
+    ]
+  }
+}

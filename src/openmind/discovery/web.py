@@ -40,6 +40,7 @@ class WebSearchCrawler(BaseCrawler):
             resp.raise_for_status()
         except Exception as exc:
             logger.warning("Web search crawl failed for %s: %s", query, exc)
+            self.note_error(exc)
             return []
 
         soup = BeautifulSoup(resp.text, "html.parser")
@@ -117,6 +118,7 @@ class RSSFeedCrawler(BaseCrawler):
                 root = ET.fromstring(resp.text)
             except Exception as exc:
                 logger.warning("RSS crawl failed for %s: %s", feed_url, exc)
+                self.note_error(exc)
                 continue
 
             items = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")

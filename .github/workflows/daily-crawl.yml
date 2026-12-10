@@ -59,5 +59,7 @@ jobs:
           ref: main
       - uses: astral-sh/setup-uv@v5
       - run: uv sync
+      - name: Compute inputs for runs saved before the Canvas flow tables (no-op once done)
+        run: uv run openmind backfill-inputs
       - name: Crawl and save to D1
         run: uv run openmind crawl ${CRAWL_QUERY:+"$CRAWL_QUERY"}
