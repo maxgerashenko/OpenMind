@@ -1,317 +1,742 @@
 "use strict";
-// Loads ideas from the Cloudflare Worker API (worker/) after Google sign-in. Nothing is published as static data.
-// All CSV content is crawled/LLM text, so it is only ever inserted via textContent.
+// OpenMind "Canvas" UI: Sources -> Raw signals -> Inputs -> Hypotheses -> Boards.
+// Everything shown comes from the Worker API (worker/FLOW_API.md) after Google sign-in.
+// Crawled and generated text is only ever inserted as text nodes, never as HTML.
 
-const $ = id => document.getElementById(id);
-function el(tag, props = {}, ...kids) {
-  const e = document.createElement(tag);
-  Object.assign(e, props);
-  kids.forEach(k => e.append(k));
+/* ---------- small helpers ---------- */
+const API_URL = (window.OPENMIND_API_URL || "").replace(/\/$/, "");
+const CLIENT_ID = window.OPENMIND_GOOGLE_CLIENT_ID || "";
+const $ = (s, r = document) => r.querySelector(s);
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function build(e, props, kids) {
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") e.setAttribute("class", v);
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "value" && "value" in e) e.value = v;
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 }
-const safeUrl = u => /^https?:\/\//i.test(u) ? u : null;
-const fmtDate = iso => iso.slice(0, 16).replace("T", " ");
+const h = (tag, props, ...kids) => build(document.createElement(tag), props, kids);
+const s = (tag, props, ...kids) => build(document.createElementNS(SVG_NS, tag), props, kids);
+const safeUrl = u => (/^https?:\/\//i.test(u || "") ? u : null);
+const ext = (url, text) => (safeUrl(url) ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, text || url) : text || url || "");
+const r1 = x => Math.round(x * 10) / 10, r2 = x => Math.round(x * 100) / 100;
+const fx = (v, d = 1) => (v == null ? "–" : Number(v).toFixed(d));
+const num = v => (v == null ? "–" : Number(v).toLocaleString("en"));
+const fmtDate = v => (v ? new Date(v).toLocaleDateString("en", { month: "short", day: "numeric" }) : "never");
+const fmtDateTime = v => (v ? new Date(v).toLocaleString("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "never");
 
-let ideas = [], runs = [];
+const VERD = { selected: "Selected", validate_first: "Validate first", rejected: "Rejected" };
+const ICON = { selected: "✓", validate_first: "?", rejected: "✕" };
+const SHORT = { pain_urgency: "Pain", market_demand: "Demand", willingness_to_pay: "Pay", competition_moat: "Moat", distribution_access: "Reach", build_feasibility: "Build", time_to_revenue: "Speed", retention_potential: "Retain" };
+const INPUT_ICON = { pain_words: "!", budget_words: "B", upvotes: "▲", comments: "“", community: "@", money_mentioned: "$", revenue: "↗", capital: "◆", reviews: "★" };
+const RUN_STATUS = { ok: "OK", partial: "Partly read", empty: "Nothing found", failed: "Failed" };
+const Verdict = v => h("span", { class: "pill " + v }, h("i", { "aria-hidden": "true" }, ICON[v]), " ", VERD[v]);
 
-function buildRuns() {
-  const byRun = new Map();
-  for (const r of ideas) {
-    if (!byRun.has(r.run_id)) byRun.set(r.run_id, { id: r.run_id, at: r.run_created_at, query: r.query, scores: [] });
-    byRun.get(r.run_id).scores.push(parseFloat(r.score));
-  }
-  runs = [...byRun.values()].sort((a, b) => a.at.localeCompare(b.at));
-}
-
-function drawChart() {
-  const box = $("chart"); box.textContent = "";
-  if (!runs.length) return;
-  const W = 900, H = 260, P = 40, ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  const x = i => P + (runs.length === 1 ? (W - 2 * P) / 2 : i * (W - 2 * P) / (runs.length - 1));
-  const y = v => H - P - (v / 100) * (H - 2 * P);
-  const add = (tag, attrs, text) => {
-    const n = document.createElementNS(ns, tag);
-    for (const k in attrs) n.setAttribute(k, attrs[k]);
-    if (text) n.textContent = text;
-    svg.append(n); return n;
-  };
-  [0, 25, 50, 75, 100].forEach(v => {
-    add("line", { x1: P, x2: W - P, y1: y(v), y2: y(v), stroke: "currentColor", "stroke-opacity": .15 });
-    add("text", { x: 6, y: y(v) + 4, "font-size": 11, fill: "currentColor", "fill-opacity": .6 }, String(v));
-  });
-  const series = [["Best", r => Math.max(...r.scores), "#2457d6"], ["Average", r => r.scores.reduce((a, b) => a + b, 0) / r.scores.length, "#d6812f"]];
-  series.forEach(([name, f, color], s) => {
-    add("polyline", { points: runs.map((r, i) => `${x(i)},${y(f(r))}`).join(" "), fill: "none", stroke: color, "stroke-width": 2 });
-    runs.forEach((r, i) => add("circle", { cx: x(i), cy: y(f(r)), r: 4, fill: color }))
-      ;
-    add("text", { x: W - P - 80, y: 16 + s * 14, "font-size": 12, fill: color }, name);
-  });
-  runs.forEach((r, i) => {
-    if (runs.length <= 12 || i % Math.ceil(runs.length / 12) === 0)
-      add("text", { x: x(i), y: H - 14, "font-size": 10, "text-anchor": "middle", fill: "currentColor", "fill-opacity": .6 }, r.at.slice(5, 10));
-  });
-  box.append(svg);
-}
-
-function fillRunSelect() {
-  const sel = $("run"); sel.textContent = "";
-  sel.append(el("option", { value: "", textContent: "Latest run" }), el("option", { value: "all", textContent: "All runs" }));
-  [...runs].reverse().forEach(r => sel.append(el("option", { value: r.id, textContent: `${fmtDate(r.at)} — ${r.query}` })));
-}
-
-function renderIdeas() {
-  const box = $("ideas"); box.textContent = "";
-  const runSel = $("run").value, verdict = $("verdict").value, q = $("q").value.trim().toLowerCase();
-  const latest = runs.length ? runs[runs.length - 1].id : "";
-  let list = ideas.filter(r => runSel === "all" || r.run_id === (runSel || latest));
-  if (verdict) list = list.filter(r => r.verdict === verdict);
-  if (q) list = list.filter(r => [r.title, r.one_liner, r.target_icp, r.tags, r.query].join(" ").toLowerCase().includes(q));
-  list.sort((a, b) => parseFloat(b.score) - parseFloat(a.score));
-  if (!list.length) { box.append(el("p", { className: "empty", textContent: "No ideas match." })); return; }
-  list.forEach((r, i) => {
-    const d = el("details");
-    d.append(el("summary", { textContent: "Details" }));
-    [["Problem", r.problem], ["Solution", r.solution], ["Target ICP", r.target_icp], ["Monetization", r.monetization],
-     ["Distribution", r.distribution_wedge], ["MVP scope", r.mvp_scope], ["Tags", r.tags.split("|").join(", ")]]
-      .filter(([, v]) => v).forEach(([k, v]) => d.append(el("p", {}, el("strong", { textContent: k + ": " }), v)));
-    const links = r.source_urls.split("|").map(safeUrl).filter(Boolean);
-    if (links.length) {
-      const p = el("p", {}, el("strong", { textContent: "Sources: " }));
-      links.forEach((u, j) => p.append(el("a", { href: u, textContent: String(j + 1), rel: "noopener noreferrer" }), j < links.length - 1 ? ", " : ""));
-      d.append(p);
-    }
-    box.append(el("div", { className: "card" },
-      el("div", { className: "row" },
-        el("h3", { textContent: `${i + 1}. ${r.title}` }),
-        el("span", { className: "score", textContent: `${r.score}/100` })),
-      el("span", { className: "badge " + r.verdict, textContent: r.verdict.replace("_", " ") }),
-      el("p", { textContent: r.one_liner }), d));
-  });
-}
-
-// Set by deploy-worker.yml (see worker/README.md).
-const API_URL = (window.OPENMIND_API_URL || "").replace(/\/$/, "");
-
-// Reads need a Google ID token; the Worker answers 401 otherwise.
-async function apiGet(path) {
-  const resp = await fetch(API_URL + path, { headers: { Authorization: "Bearer " + idToken }, signal: AbortSignal.timeout(10000) });
-  if (resp.status === 401) { signOut(); throw new Error("sign in again"); }
-  if (!resp.ok) throw new Error("HTTP " + resp.status);
-  return resp.json();
-}
-const loadLive = async () => (await apiGet("/api/ideas")).ideas;
-const loadSources = () => apiGet("/api/sources");
-const loadMethodology = () => apiGet("/api/methodology");
-
-// ---- Google sign-in (editing sources). Reads stay public; the Worker checks the token + allowlist. ----
-const CLIENT_ID = window.OPENMIND_GOOGLE_CLIENT_ID || "";
+/* ---------- state ---------- */
+const state = {
+  auth: "out", email: "", denied: false,
+  view: "flow", sel: null, selEdge: null, board: null,
+  pos: loadPos(), drafts: {}, copyName: {},
+  adding: false, confirm: null, toast: null, q: "", run: "latest", verdict: "",
+};
+let flow = null, flowError = null;
 let idToken = sessionStorage.getItem("om_id_token") || "";
-let canEdit = false;
-let started = false;
-// Cosmetic gate: with sign-in configured, the page stays hidden until an allowed account signs in.
-// The data files are still public, so this hides the UI only.
-const GATED = !!(CLIENT_ID && API_URL);
-const applyGate = () => document.body.classList.toggle("locked", GATED && !canEdit);
-applyGate();
+const canEdit = () => state.auth === "in";
 
+function loadPos() { try { return JSON.parse(localStorage.getItem("om_canvas_pos")) || {}; } catch { return {}; } }
+function savePos() { try { localStorage.setItem("om_canvas_pos", JSON.stringify(state.pos)); } catch { /* private mode */ } }
+function toast(msg) { state.toast = msg; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { state.toast = null; render(); }, 4200); }
+function select(type, id) { state.selEdge = null; state.confirm = null; state.scrollSel = true; state.sel = { type, id }; render(); }
+
+/* ---------- API ---------- */
 async function api(method, path, body) {
   const resp = await fetch(API_URL + path, {
     method,
     headers: { Authorization: "Bearer " + idToken, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20000),
   });
   const data = await resp.json().catch(() => ({}));
-  if (resp.status === 401) signOut();
+  if (resp.status === 401) { signOut(); throw new Error("Your sign-in expired. Sign in again."); }
   if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
   return data;
 }
 
-function signOut() {
-  idToken = ""; canEdit = false; applyGate();
-  sessionStorage.removeItem("om_id_token");
-  if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
-  started = false; renderAuth();
-}
-
-async function refreshAuth() {
-  canEdit = false;
-  if (idToken && API_URL) {
-    try {
-      const resp = await fetch(API_URL + "/api/me", { headers: { Authorization: "Bearer " + idToken } });
-      canEdit = resp.ok && (await resp.json()).can_edit === true;
-      if (!canEdit) { idToken = ""; sessionStorage.removeItem("om_id_token"); }
-    } catch { /* offline: stay read-only */ }
+// Read cache. use(path) returns { status, value, error } and re-renders when the answer arrives.
+// After a write, everything is marked stale and refetched while the old value stays on screen.
+const cache = new Map();
+function use(path) {
+  let c = cache.get(path);
+  if (!c) { c = { status: "loading" }; cache.set(path, c); }
+  if (!c.pending && (c.status === "loading" || c.stale)) {
+    c.stale = false;
+    c.pending = api("GET", path)
+      .then(v => { c.status = "ok"; c.value = v; c.error = null; }, e => { if (c.value === undefined) c.status = "error"; c.error = e.message; })
+      .finally(() => { c.pending = null; render(); });
   }
-  applyGate(); renderAuth();
-  if (canEdit) start();
+  return c;
+}
+async function loadFlow() {
+  try {
+    flow = await api("GET", "/api/flow"); flowError = null;
+    if (!flow.boards.some(b => b.id === state.board)) state.board = flow.default_board;
+  } catch (e) { flowError = e.message; }
+}
+async function reload() { cache.forEach(c => { c.stale = true; }); await loadFlow(); render(); }
+// One write: call the API, show what happened, refresh the canvas.
+async function write(fn, okMsg) {
+  try { const r = await fn(); await reload(); toast(typeof okMsg === "function" ? okMsg(r) : okMsg); return r; }
+  catch (e) { await reload(); toast(e.message); return null; }
 }
 
-function renderAuth() {
-  const box = $("auth");
-  if (!box || !CLIENT_ID || !API_URL) return;
-  box.textContent = "";
-  if (canEdit) {
-    box.append(el("span", { className: "hint", textContent: "Signed in, editing enabled " }),
-      el("button", { textContent: "Sign out", onclick: signOut }));
-  } else if (window.google?.accounts?.id) {
-    const slot = el("span");
-    box.append(slot);
-    google.accounts.id.renderButton(slot, { type: "standard", size: "medium", text: "signin_with" });
-    if (idToken === "" && sessionStorage.getItem("om_denied")) box.append(el("span", { className: "hint", textContent: " That account is not allowed to edit." }));
+/* ---------- scoring (same rule as the Worker; used for unsaved board changes) ---------- */
+const criteria = () => flow.hypotheses.map(x => x.id);
+function normalized(weights) {
+  const pos = {}; let total = 0;
+  for (const k of criteria()) { const v = Number(weights[k]) || 0; if (v > 0) { pos[k] = v; total += v; } }
+  if (total <= 0) return Object.fromEntries(criteria().map(c => [c, 1 / criteria().length]));
+  return Object.fromEntries(Object.entries(pos).map(([k, v]) => [k, v / total]));
+}
+function evaluate(scores, board) {
+  const w = normalized(board.weights); let sum10 = 0; const breakdown = [];
+  for (const id of criteria()) {
+    const weight = w[id] ?? 0, missing = scores[id] == null, sc = missing ? 5 : scores[id];
+    if (weight > 0) sum10 += sc * weight;
+    breakdown.push({ id, score: missing ? null : sc, weight_pct: r1(weight * 100), points: r2(sc * 10 * weight) });
+  }
+  const score = r1(Math.min(100, Math.max(0, sum10 * 10)));
+  const failed = Object.entries(board.min_criterion_scores || {}).filter(([id, min]) => (scores[id] ?? 0) < min).map(([id, min]) => ({ id, actual: scores[id] ?? 0, min: Number(min) }));
+  let verdict = "rejected";
+  if (score >= board.min_selected_score && !failed.length) verdict = "selected";
+  else if (score >= board.min_validate_score && failed.length <= 1) verdict = "validate_first";
+  return { score, verdict, failed, breakdown };
+}
+const rankWith = (ideas, board) => ideas.map(i => ({ ...i, ...evaluate(i.scores, board) })).sort((a, b) => b.score - a.score).map((r, i) => ({ ...r, rank: i + 1 }));
+const tally = rows => ({ selected: rows.filter(x => x.verdict === "selected").length, validate_first: rows.filter(x => x.verdict === "validate_first").length, rejected: rows.filter(x => x.verdict === "rejected").length, top: rows[0] || null, ideas: rows.length });
+
+/* ---------- boards and unsaved changes ---------- */
+const hyp = id => flow.hypotheses.find(x => x.id === id);
+const input = id => flow.inputs.find(x => x.id === id);
+const source = id => flow.sources.find(x => x.id === id);
+const short = id => SHORT[id] || hyp(id)?.name || id;
+const savedBoard = id => flow.boards.find(b => b.id === (id || state.board)) || flow.boards[0];
+// A board with its unsaved changes applied. Weights in a draft are percentages.
+function board(id) {
+  const b = savedBoard(id), d = state.drafts[b.id];
+  if (!d) return b;
+  const w = normalized(d.weights);
+  return { ...b, weights: w, weights_pct: Object.fromEntries(criteria().map(c => [c, Math.round((w[c] || 0) * 100)])), min_selected_score: d.min_selected_score, min_validate_score: d.min_validate_score, draft: true };
+}
+function draftOf(id) {
+  const b = savedBoard(id);
+  return state.drafts[b.id] || (state.drafts[b.id] = { weights: { ...b.weights_pct }, min_selected_score: b.min_selected_score, min_validate_score: b.min_validate_score });
+}
+const pct = (b, k) => Math.round(b.weights_pct[k] || 0);
+// Ideas of the latest run with their 8 hypothesis scores (the scores do not depend on the board).
+function latestIdeas() { const c = use(`/api/results?board=${encodeURIComponent(flow.default_board)}&run=latest`); return c.value ? c.value.ideas : null; }
+function counts(b) {
+  if (!b.draft) return b.latest;
+  const ideas = latestIdeas();
+  return ideas ? tally(rankWith(ideas, b)) : null;
+}
+
+/* ---------- canvas: nodes and lines ---------- */
+const COLS = {
+  source: { x: 20, w: 180, step: 92, label: "Sources", cls: "source" },
+  dataset: { x: 228, w: 140, label: "Dataset", cls: "data" },
+  input: { x: 396, w: 190, step: 96, label: "Inputs", cls: "input" },
+  hypothesis: { x: 622, w: 236, step: 146, label: "Hypotheses", cls: "hyp" },
+  board: { x: 898, w: 244, step: 168, label: "Boards", cls: "board" },
+};
+const TOP = 46, PORT = 21;
+const TYPE_LABEL = { source: "Source", dataset: "Dataset", input: "Input", hypothesis: "Hypothesis", board: "Board" };
+const cls = type => "t-" + (COLS[type]?.cls || type);
+
+function nodes() {
+  const n = [];
+  const col = (type, list) => list.forEach((o, i) => n.push({ key: type + ":" + o.id, type, id: o.id, x: COLS[type].x, y: TOP + i * COLS[type].step }));
+  col("source", flow.sources);
+  n.push({ key: "dataset:" + flow.dataset.id, type: "dataset", id: flow.dataset.id, x: COLS.dataset.x, y: TOP + Math.max(0, Math.round((flow.sources.length - 1) * COLS.source.step / 2) - 20) });
+  col("input", flow.inputs); col("hypothesis", flow.hypotheses); col("board", flow.boards);
+  n.forEach(o => { const p = state.pos[o.key]; if (p) { o.x = p.x; o.y = p.y; } });
+  return n;
+}
+const provides = (sid, f) => (source(sid)?.provides || []).includes(f);
+// Lines to draw: all saved ones, but hypothesis -> board only for the board in view (with unsaved weights).
+function edges(N) {
+  const by = Object.fromEntries(N.map(n => [n.key, n]));
+  const E = flow.edges.filter(e => e.kind !== "hypothesis_board").map(e => ({ key: e.id, kind: e.kind, a: e.from.type + ":" + e.from.id, b: e.to.type + ":" + e.to.id, off: !e.active, effect: e.effect }));
+  const b = board();
+  for (const c of criteria()) if (pct(b, c) > 0) E.push({ key: `hypothesis:${c}>board:${b.id}`, kind: "hypothesis_board", a: "hypothesis:" + c, b: "board:" + b.id, w: pct(b, c) });
+  return E.map(e => ({ ...e, A: by[e.a], B: by[e.b] })).filter(e => e.A && e.B);
+}
+// What lights up when a node is selected. A source only reaches the inputs it provides, and an
+// input only reaches back to the sources that provide it.
+function related(N, E) {
+  if (!state.sel) return null;
+  const k = state.sel.type + ":" + state.sel.id;
+  if (!N.some(n => n.key === k)) return null;
+  const data = "dataset:" + flow.dataset.id, fwd = new Set([k]), back = new Set([k]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const e of E) {
+      if (fwd.has(e.a) && !fwd.has(e.b)) {
+        if (state.sel.type === "source" && e.a === data && !provides(state.sel.id, e.b.split(":")[1])) continue;
+        fwd.add(e.b); grew = true;
+      }
+      if (back.has(e.b) && !back.has(e.a) && !e.a.startsWith("source:")) { back.add(e.a); grew = true; }
+    }
+  }
+  if (back.has(data)) {
+    const ins = state.sel.type === "dataset" ? flow.inputs.map(x => x.id) : [...back].filter(x => x.startsWith("input:")).map(x => x.split(":")[1]);
+    for (const e of E) if (e.a.startsWith("source:") && ins.some(f => provides(e.a.split(":")[1], f))) back.add(e.a);
+  }
+  return new Set([...fwd, ...back]);
+}
+const ends = e => ({ x1: e.A.x + COLS[e.A.type].w, y1: e.A.y + PORT, x2: e.B.x, y2: e.B.y + PORT });
+const curve = (x1, y1, x2, y2, min = 40) => { const dx = Math.max(min, Math.abs(x2 - x1) / 2); return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`; };
+const path = e => { const p = ends(e); return curve(p.x1, p.y1, p.x2, p.y2); };
+
+function drawEdges(svg, N) {
+  const E = edges(N), rel = related(N, E), wrap = svg.parentNode;
+  svg.replaceChildren();
+  for (const e of E) {
+    const on = rel && rel.has(e.a) && rel.has(e.b), pick = state.selEdge === e.key;
+    svg.append(s("path", { d: path(e), class: `e ${cls(e.A.type)}${e.off ? " off" : ""}${pick ? " pick" : rel ? (on ? " hi" : " dim") : ""}`, style: `stroke-width:${e.w != null ? Math.max(1, e.w / 5) : 1.5}` }));
+    if (canEdit()) svg.append(s("path", { d: path(e), class: "hit", onclick: () => { state.selEdge = pick ? null : e.key; state.sel = null; render(); } }, s("title", {}, "Click to select this connection")));
+  }
+  svg.append(s("path", { id: "temp", class: "e temp", d: "" }));
+  wrap?.querySelector(".edel")?.remove();
+  const se = E.find(e => e.key === state.selEdge);
+  if (se && wrap) {
+    const p = ends(se);
+    wrap.append(h("button", { class: "edel" + (se.off ? " add" : ""), style: `left:${(p.x1 + p.x2) / 2}px;top:${(p.y1 + p.y2) / 2}px`, onclick: () => setEdge(se, se.off) }, se.off ? "+ Connect" : "✕ Delete connection"));
   }
 }
 
-function initAuth() {
-  if (!CLIENT_ID || !API_URL) return;
-  const s = document.createElement("script");
-  s.src = "https://accounts.google.com/gsi/client"; s.async = true;
-  s.onload = () => {
-    google.accounts.id.initialize({
-      client_id: CLIENT_ID,
-      callback: async resp => {
-        idToken = resp.credential;
-        sessionStorage.setItem("om_id_token", idToken);
-        sessionStorage.removeItem("om_denied");
-        await refreshAuth();
-        if (!canEdit) { sessionStorage.setItem("om_denied", "1"); renderAuth(); }
-      },
+const NEXT = " It takes effect at the next crawl.";
+// Connect (on = true) or delete (on = false) one line.
+function setEdge(e, on) {
+  const [, aid] = e.a.split(":"), [, bid] = e.b.split(":");
+  state.selEdge = null;
+  if (e.kind === "hypothesis_board") return setBoardWeight(bid, aid, on);
+  const call = () => (on ? api("POST", "/api/connections", { from: e.a, to: e.b }) : api("DELETE", `/api/connections?from=${encodeURIComponent(e.a)}&to=${encodeURIComponent(e.b)}`));
+  const what = e.kind === "source_dataset" ? `${source(aid)?.name || aid} is ${on ? "active" : "not active now"}.`
+    : e.kind === "dataset_input" ? `${input(bid)?.label || bid} ${on ? "reconnected." : "disconnected. Hypotheses stop reading it."}`
+    : `${input(aid)?.label || aid} ${on ? "now feeds" : "disconnected from"} ${short(bid)}.`;
+  write(call, r => what + (r.applies === "next_crawl" ? NEXT : ""));
+}
+// Board weights are edited as an unsaved change first; "Save" in the board pane stores them.
+function setBoardWeight(boardId, criterion, on) {
+  const d = draftOf(boardId), b = savedBoard(boardId);
+  if (!on && criteria().filter(c => d.weights[c] > 0).length <= 1) return toast("A board needs at least one hypothesis.");
+  if (on && d.weights[criterion] > 0) return toast("Already connected.");
+  d.weights[criterion] = on ? 10 : 0;
+  state.board = boardId; state.sel = { type: "board", id: boardId };
+  toast(`${short(criterion)} ${on ? "counts in" : "removed from"} ${b.name}. Other weights rebalanced. ${b.is_builtin ? "Save as a custom copy to keep it." : "Save changes to keep it."}`);
+}
+function connect(a, key) {
+  if (!key || key === a.key) return render();
+  const [tt, tid] = key.split(":");
+  const ok = { source: "dataset", dataset: "input", input: "hypothesis", hypothesis: "board" }[a.type] === tt;
+  if (!ok) return toast("Connect a source to the dataset, the dataset to an input, an input to a hypothesis, or a hypothesis to a board.");
+  if (a.type === "hypothesis") return setBoardWeight(tid, a.id, true);
+  const kind = { source: "source_dataset", dataset: "dataset_input", input: "input_hypothesis" }[a.type];
+  const cur = flow.edges.find(e => e.id === a.key + ">" + key);
+  if (cur?.active) return toast("Already connected.");
+  setEdge({ kind, a: a.key, b: key }, true);
+}
+const setSource = (x, enabled) => write(() => api("PATCH", "/api/sources/" + encodeURIComponent(x.id), { enabled }), `${x.name} is ${enabled ? "active" : "not active"}.${NEXT}`);
+
+function sourceIssue(x) {
+  if (!x.has_crawler) return "no crawler";
+  if (x.last_run?.status === "failed") return "failed";
+  return "";
+}
+// Honest one-line state of an input: collected, waiting for the next crawl, or not collected at all.
+function inputState(x) {
+  if (x.status !== "collected") return { tag: "not collected", line: "no source provides it yet" };
+  if (!x.enabled) return { tag: "off", line: "disconnected from the dataset" };
+  if (!x.signals_with_value) return { tag: "no values yet", line: "filled in at the next crawl" };
+  return { tag: x.per_idea ? "" : "context only", line: `in ${num(x.signals_above_zero)} of ${num(x.signals_with_value)} signals` };
+}
+function nodeBody(n) {
+  if (n.type === "source") {
+    const x = source(n.id), issue = sourceIssue(x);
+    return [h("div", { class: "nt" }, x.name),
+      h("div", { class: "nm" },
+        h("label", { class: "sw mini-sw", title: x.enabled ? "Active" : "Not active" },
+          h("input", { type: "checkbox", checked: x.enabled, disabled: !canEdit(), "aria-label": x.name + " active", onchange: () => setSource(x, !x.enabled) }), h("span", { class: "tr" })),
+        x.enabled ? "Active" : "Not active", issue ? " · " + issue : "", h("span", { class: "grow" }), h("b", {}, num(x.signals)))];
+  }
+  if (n.type === "dataset") return [h("div", { class: "nt" }, flow.dataset.label), h("div", { class: "bign" }, num(flow.dataset.signals)), h("div", { class: "nm" }, `posts, ${flow.dataset.active_sources} active sources`)];
+  if (n.type === "input") {
+    const x = input(n.id), st = inputState(x);
+    return [h("div", { class: "nt" }, h("span", { class: "iic" }, INPUT_ICON[x.id] || x.label[0]), x.label, st.tag ? h("em", { class: "prop" }, st.tag) : null), h("div", { class: "nm" }, st.line)];
+  }
+  if (n.type === "hypothesis") {
+    const c = hyp(n.id);
+    return [h("div", { class: "nt" }, c.name, c.is_killer_risk ? h("em", { class: "risk" }, "risk") : null), h("div", { class: "nm fx" }, c.formula),
+      h("div", { class: "nm" }, h("span", { class: "mini" }, h("i", { style: `width:${(c.avg_score || 0) * 10}%` })), h("b", {}, c.avg_score == null ? "no scores" : "avg " + fx(c.avg_score)))];
+  }
+  const b = board(n.id), c = counts(b);
+  return [h("div", { class: "nt" }, b.name, b.is_builtin ? null : h("em", { class: "prop custom" }, "custom"), b.draft ? h("em", { class: "prop" }, "unsaved") : null),
+    h("div", { class: "stack", title: "Weights" }, criteria().map((k, i) => h("i", { style: `width:${pct(b, k)}%;opacity:${1 - i * 0.09}`, title: `${short(k)} ${pct(b, k)}%` }))),
+    c ? h("div", { class: "nm vc" }, h("span", { class: "pill selected" }, "✓ " + c.selected), h("span", { class: "pill validate_first" }, "? " + c.validate_first), h("span", { class: "pill rejected" }, "✕ " + c.rejected)) : null,
+    h("div", { class: "nm" }, c?.top ? ["Top: " + c.top.title + " ", h("b", {}, fx(c.top.score))] : "No ideas scored yet")];
+}
+
+function Canvas() {
+  const N = nodes(), E = edges(N), rel = related(N, E), edit = canEdit();
+  const svg = s("svg", { class: "edges" });
+  const height = Math.max(1060, ...N.map(n => n.y + 190));
+  const wrap = h("div", { class: "canvas", style: `height:${height}px`, onclick: e => { if ((e.target === wrap || e.target === svg) && (state.sel || state.selEdge)) { state.sel = null; state.selEdge = null; render(); } } });
+  wrap.append(svg);
+  for (const [t, c] of Object.entries(COLS))
+    wrap.append(h("div", { class: "collabel " + cls(t), style: `left:${c.x}px` }, c.label,
+      t === "source" && edit ? h("button", { class: "plus", title: "Add source", onclick: () => { state.sel = { type: "sources" }; state.adding = true; render(); } }, "+") : null));
+  for (const n of N) {
+    const k = n.key, isSel = state.sel && state.sel.type + ":" + state.sel.id === k;
+    const open = () => { if (n.type === "board") state.board = n.id; select(n.type, n.id); };
+    const el = h("div", {
+      "data-key": k, tabindex: 0, role: "button", "aria-label": TYPE_LABEL[n.type] + " " + n.id, style: `left:${n.x}px;top:${n.y}px;width:${COLS[n.type].w}px`,
+      class: `node ${cls(n.type)}${isSel ? " sel" : ""}${rel && !rel.has(k) ? " dim" : ""}${n.type === "board" && n.id === state.board ? " active" : ""}${n.type === "source" && !source(n.id).enabled ? " paused" : ""}`,
+      onkeydown: e => { if (e.key === "Enter" && e.target === el) open(); },
+    }, h("span", { class: "port in" }), h("span", { class: "port out", title: edit ? "Drag to connect" : "" }), h("div", { class: "nh" }, h("span", { class: "nk" }, TYPE_LABEL[n.type])), nodeBody(n));
+    // drag from the right port to another node = connect
+    const out = $(".port.out", el); let link = false;
+    out.addEventListener("pointerdown", e => { if (!edit) return; e.stopPropagation(); e.preventDefault(); link = true; out.setPointerCapture(e.pointerId); wrap.classList.add("linking"); });
+    out.addEventListener("pointermove", e => { if (!link) return; const r = wrap.getBoundingClientRect(); $("#temp", svg).setAttribute("d", curve(n.x + COLS[n.type].w, n.y + PORT, e.clientX - r.left, e.clientY - r.top, 30)); });
+    out.addEventListener("pointerup", e => { if (!link) return; link = false; wrap.classList.remove("linking"); out.releasePointerCapture(e.pointerId); connect(n, document.elementFromPoint(e.clientX, e.clientY)?.closest(".node")?.dataset.key); });
+    // drag the node itself = move it; a click without movement = open its details
+    let start = null, moved = false;
+    el.addEventListener("pointerdown", e => { if (e.target.closest("button,label,.port")) return; start = { px: e.clientX, py: e.clientY, x: n.x, y: n.y }; moved = false; el.setPointerCapture(e.pointerId); });
+    el.addEventListener("pointermove", e => {
+      if (!start) return;
+      const dx = e.clientX - start.px, dy = e.clientY - start.py;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+      moved = true; n.x = Math.max(0, start.x + dx); n.y = Math.max(30, start.y + dy); state.pos[k] = { x: n.x, y: n.y };
+      el.style.left = n.x + "px"; el.style.top = n.y + "px"; drawEdges(svg, N);
     });
-    refreshAuth();
-  };
-  document.head.append(s);
+    el.addEventListener("pointerup", () => { if (start && !moved) open(); else if (moved) savePos(); start = null; });
+    wrap.append(el);
+  }
+  wrap.append(h("p", { class: "hint" }, edit ? "Drag from the dot on a node’s right edge to connect. Click any line, then Delete connection (or press Delete). Dashed means not active." : "View only. Dashed means not active."));
+  drawEdges(svg, N);
+  return wrap;
+}
+function Consts() {
+  return h("div", { class: "consts", "aria-label": "Constants" }, h("span", { class: "cl" }, "Constants"),
+    flow.constants.map(c => h("button", { class: "const" + (state.sel?.type === "const" && state.sel.id === c.id ? " on" : ""), onclick: () => select("const", c.id) }, h("span", {}, c.label), h("b", {}, c.value ?? "not set"))),
+    h("span", { class: "grow" }), h("button", { class: "btn ghost sm", onclick: () => { state.pos = {}; savePos(); render(); } }, "Tidy layout"));
+}
+// Says plainly when the numbers on the canvas are still empty and why.
+function FlowNotice() {
+  const d = flow.dataset, when = flow.constants.find(c => c.id === "schedule")?.value;
+  const next = when ? ` (${when})` : "";
+  if (!d.runs) return h("div", { class: "notice" }, "No crawl has run yet. Signals, scores and results appear after the first crawl" + next + ".");
+  if (flow.inputs.every(x => !x.signals_with_value)) return h("div", { class: "notice" }, `Input values are not recorded yet for the ${num(d.signals)} saved signals. They are filled in at the next crawl${next}. Scores and results below are real.`);
+  return null;
 }
 
-function sourceForm() {
-  const f = {
-    id: el("input", { placeholder: "id (a-z, 0-9, -)", required: true, pattern: "[a-z0-9][a-z0-9_-]{1,39}" }),
-    name: el("input", { placeholder: "Name", required: true, maxLength: 80 }),
-    url: el("input", { placeholder: "https://…", type: "url" }),
-    description: el("input", { placeholder: "Description", maxLength: 500 }),
-  };
-  const msg = el("span", { className: "hint" });
-  const form = el("form", { className: "controls" }, f.id, f.name, f.url, f.description,
-    el("button", { type: "submit", textContent: "Add source" }), msg);
-  form.addEventListener("submit", async ev => {
-    ev.preventDefault();
+/* ---------- right pane ---------- */
+const kv = (k, v) => h("div", { class: "kv" }, h("span", {}, k), h("b", {}, v));
+function HBars(items, max, dec = 0, suf = "") {
+  const m = max || Math.max(1, ...items.map(i => i[1] || 0));
+  return h("div", { class: "hbars" }, items.map(([l, v]) => h("div", { class: "hb" }, h("span", { title: l }, l), h("span", { class: "bt" }, h("span", { class: "bf", style: `width:${Math.min(100, (v || 0) / m * 100)}%` })), h("b", {}, v == null ? "–" : v.toFixed(dec) + suf))));
+}
+const Loading = c => (c.status === "error" ? h("p", { class: "warn" }, "Could not load: " + c.error) : h("p", { class: "sub" }, "Loading…"));
+const inputChip = f => { const x = input(f); return h("button", { class: "chipb", onclick: () => select("input", f) }, (INPUT_ICON[f] || "") + " " + (x?.label || f)); };
+
+function Pane() {
+  const sel = state.sel; if (!sel || !flow) return null;
+  const edit = canEdit();
+  const close = h("button", { class: "x", "aria-label": "Close details", onclick: () => { state.sel = null; render(); } }, "×");
+  const head = (kind, title, extra) => h("header", { class: "ph2" }, h("div", {}, h("span", { class: "nk " + cls(sel.type === "sources" ? "source" : sel.type) }, kind), h("h2", {}, title)), extra, close);
+
+  if (sel.type === "source") {
+    const x = source(sel.id); if (!x) return null;
+    const lr = x.last_run;
+    return h("aside", { class: "pane" }, head("Source", x.name), h("p", { class: "sub" }, x.description),
+      h("div", { class: "kvs" }, kv("Status", x.enabled ? "Active" : "Not active"), kv("Signals", num(x.signals)), kv("Last crawl", fmtDate(x.last_crawled_at)), kv("Id", x.id)),
+      !x.has_crawler ? h("div", { class: "warn" }, "No crawler exists for this source yet, so it collects nothing. A crawler has to be added in code.") : null,
+      lr ? (lr.status === "ok" ? h("p", { class: "sub" }, `Last run: ${num(lr.signal_count)} signals.`) : h("div", { class: "warn" }, `Last run: ${RUN_STATUS[lr.status] || lr.status}${lr.error ? " (" + lr.error + ")" : ""}, ${num(lr.signal_count)} signals.`)) : x.has_crawler ? h("p", { class: "sub" }, "Per-source crawl status is recorded from the next crawl.") : null,
+      safeUrl(x.url) ? h("p", { class: "sub wrap" }, ext(x.url)) : null,
+      h("h3", {}, "Provides"), x.provides.length ? h("div", {}, x.provides.map(inputChip)) : h("p", { class: "sub" }, "No inputs."),
+      edit ? h("div", { class: "pact" },
+        h("label", { class: "sw" }, h("input", { type: "checkbox", checked: x.enabled, onchange: () => setSource(x, !x.enabled) }), h("span", { class: "tr" }), h("span", { class: "swl" }, x.enabled ? "Crawling" : "Paused")),
+        state.confirm === "source:" + x.id
+          ? h("div", { class: "confirm" }, h("p", {}, `Remove ${x.name}? Its ${num(x.signals)} saved signals stay in the database.`),
+            h("button", { class: "btn ghost", onclick: () => { state.confirm = null; render(); } }, "Keep source"),
+            h("button", { class: "btn danger solid", onclick: () => { state.sel = { type: "sources" }; state.confirm = null; write(() => api("DELETE", "/api/sources/" + encodeURIComponent(x.id)), x.name + " removed."); } }, "Remove source"))
+          : h("button", { class: "btn ghost danger", onclick: () => { state.confirm = "source:" + x.id; render(); } }, "Remove")) : h("p", { class: "note" }, "View-only account. Ask an owner to change sources."),
+      h("button", { class: "linkb", onclick: () => { state.sel = { type: "sources" }; render(); } }, "See all sources"));
+  }
+  if (sel.type === "sources") {
+    const lr = flow.dataset.last_run, failed = flow.sources.filter(x => x.last_run?.status === "failed").length;
+    return h("aside", { class: "pane" }, head("Sources", "All sources", edit ? h("button", { class: "btn sm", onclick: () => { state.adding = !state.adding; render(); } }, state.adding ? "Cancel" : "Add source") : null),
+      state.adding && edit ? AddForm() : null,
+      h("ul", { class: "plist" }, flow.sources.map(x => h("li", {}, h("button", { class: "prow", onclick: () => select("source", x.id) }, h("span", { class: "dot" + (x.enabled ? " on" : "") }),
+        h("span", { class: "grow" }, h("b", {}, x.name), h("small", {}, (x.enabled ? "Active" : "Not active") + (sourceIssue(x) ? " · " + sourceIssue(x) : "") + " · last crawl " + fmtDate(x.last_crawled_at))), h("b", {}, num(x.signals)))))),
+      h("p", { class: "sub" }, lr ? `Crawl status: last run ${fmtDateTime(lr.created_at)}, ${lr.status}${lr.error ? " (" + lr.error + ")" : ""}. ${flow.dataset.active_sources} sources active${failed ? ", " + failed + " failed" : ""}.` : "Crawl status: no run yet."));
+  }
+  if (sel.type === "dataset") {
+    const d = flow.dataset, sig = use("/api/signals?limit=8");
+    return h("aside", { class: "pane" }, head("Dataset", d.label), h("p", { class: "sub" }, "Every crawled post is saved here before anything is scored. Hypotheses only read the inputs taken from these posts."),
+      h("div", { class: "kvs" }, kv("Signals", num(d.signals)), kv("Crawl runs", num(d.runs)), kv("Active sources", num(d.active_sources)), kv("Last run", d.last_run ? fmtDate(d.last_run.created_at) + " · " + d.last_run.status : "none")),
+      h("h3", {}, "Posts by source"), HBars(flow.sources.map(x => [x.name, x.signals])),
+      h("h3", {}, "Information points taken from each post"),
+      h("ul", { class: "plist" }, flow.inputs.map(x => h("li", {}, h("button", { class: "prow", onclick: () => select("input", x.id) }, h("span", { class: "iic" }, INPUT_ICON[x.id] || x.label[0]), h("span", { class: "grow" }, h("b", {}, x.label, inputState(x).tag ? ` (${inputState(x).tag})` : ""), h("small", {}, x.description)))))),
+      h("h3", {}, "Latest signals"),
+      sig.value ? (sig.value.signals.length ? h("ul", { class: "plist sigs" }, sig.value.signals.map(g => h("li", {}, h("div", { class: "prow static" }, h("span", { class: "grow" }, h("b", {}, ext(g.url, g.title || "(no title)")), h("small", {}, `${source(g.source)?.name || g.source} · ${g.kind} · ${fmtDate(g.crawled_at)}`)))))) : h("p", { class: "sub" }, "No signals saved yet.")) : Loading(sig));
+  }
+  if (sel.type === "input") {
+    const x = input(sel.id); if (!x) return null;
+    const st = inputState(x), terms = flow.hypotheses.flatMap(c => c.terms.filter(t => t.input === x.id).map(t => ({ c, t })));
+    const ex = x.signals_above_zero ? use(`/api/signals?input=${encodeURIComponent(x.id)}&limit=5`) : null;
+    return h("aside", { class: "pane" }, head("Input", [h("span", { class: "iic" }, INPUT_ICON[x.id] || x.label[0]), " ", x.label]), h("p", {}, x.description),
+      x.status !== "collected" ? h("div", { class: "warn" }, (x.note || "Not collected yet.") + " It does not change scores today.")
+        : !x.signals_with_value ? h("div", { class: "warn" }, "No values recorded yet. They are filled in at the next crawl.") : null,
+      x.status === "collected" && x.note ? h("p", { class: "note" }, x.note) : null,
+      h("div", { class: "kvs" }, kv("Read from", x.read_from || "–"), kv("Unit", x.unit || "–"), kv("Signals with a value", num(x.signals_with_value)), kv("Above zero", num(x.signals_above_zero))),
+      x.by_source.length ? [h("h3", {}, "Average per signal, by source"), HBars(x.by_source.map(r => [source(r.source_id)?.name || r.source_id, r.average]), 0, 2)] : null,
+      h("h3", {}, "Provided by"),
+      x.provided_by.length ? h("ul", { class: "plist" }, x.provided_by.map(id => { const o = source(id); return h("li", {}, o ? h("button", { class: "prow", onclick: () => select("source", id) }, h("span", { class: "dot" + (o.enabled ? " on" : "") }), h("span", { class: "grow" }, h("b", {}, o.name), h("small", {}, o.enabled ? "Active" : "Not active"))) : h("div", { class: "prow static" }, h("span", { class: "dot" }), h("span", { class: "grow" }, h("b", {}, id), h("small", {}, "Not in your sources")))); })) : h("p", { class: "sub" }, "No source provides it."),
+      h("h3", {}, terms.length ? `Hypotheses that can read it (${terms.filter(o => o.t.in_effect).length} connected)` : "No hypothesis formula reads it"),
+      h("ul", { class: "plist" }, terms.map(({ c, t }) => h("li", {}, h("button", { class: "prow", onclick: () => select("hypothesis", c.id) }, h("span", { class: "dot" + (t.in_effect ? " on" : "") }), h("span", { class: "grow" }, h("b", {}, c.name), h("small", {}, t.effect + (t.in_effect ? "" : t.connected ? " · waiting for the input" : " · not connected"))))))),
+      ex ? [h("h3", {}, "Examples"), ex.value ? h("ul", { class: "plist sigs" }, ex.value.signals.map(g => h("li", {}, h("div", { class: "prow static" }, h("span", { class: "grow" }, h("b", {}, ext(g.url, g.title || "(no title)")), h("small", {}, `${fx(g.inputs[x.id]?.value, 0)} ${x.unit || ""}${g.inputs[x.id]?.detail ? ": " + g.inputs[x.id].detail : ""}`)))))) : Loading(ex)] : null,
+      terms.length && edit ? h("p", { class: "sub" }, "To connect it, drag from this node’s right dot onto a hypothesis, or click a dashed line and choose Connect. " + st.line + ".") : null);
+  }
+  if (sel.type === "hypothesis") {
+    const c = hyp(sel.id); if (!c) return null;
+    const ideas = latestIdeas();
+    return h("aside", { class: "pane" }, head("Hypothesis", c.name), h("p", {}, c.description),
+      h("h3", {}, "Formula"), h("div", { class: "formula" }, h("b", {}, "score = "), c.formula), h("p", { class: "sub" }, c.formula_detail),
+      h("h3", {}, "Inputs"),
+      h("ul", { class: "plist" }, c.terms.map(t => h("li", {}, h("button", { class: "prow", onclick: () => select("input", t.input) }, h("span", { class: "dot" + (t.in_effect ? " on" : "") }), h("span", { class: "grow" }, h("b", {}, input(t.input)?.label || t.input), h("small", {}, t.effect + (t.in_effect ? "" : t.connected ? " · waiting for the input" : " · not connected"))))))),
+      h("h3", {}, "Score per idea, latest run"), ideas ? (ideas.length ? HBars(ideas.map(i => [i.title, i.scores[c.id]]).sort((a, b) => (b[1] || 0) - (a[1] || 0)), 10, 1) : h("p", { class: "sub" }, "No ideas scored yet.")) : h("p", { class: "sub" }, "Loading…"),
+      h("h3", {}, "Weight in each board"), HBars(flow.boards.map(b => [b.name, pct(board(b.id), c.id)]), 40, 0, "%"),
+      h("details", {}, h("summary", {}, "Scoring guide (1-10)"), h("ul", {}, Object.entries(c.scoring_anchors || {}).map(([k, v]) => h("li", {}, h("b", {}, k + ": "), v)))));
+  }
+  if (sel.type === "board") return BoardPane(sel.id, head);
+  if (sel.type === "const") {
+    const c = flow.constants.find(x => x.id === sel.id); if (!c) return null;
+    return h("aside", { class: "pane" }, head("Constant", c.label), h("div", { class: "formula" }, c.value ?? "not set"), h("p", {}, c.note), c.list ? h("div", {}, c.list.map(w => h("span", { class: "tag" }, w))) : null, h("p", { class: "sub" }, "Constants are read-only here."));
+  }
+  if (sel.type === "idea") return IdeaPane(sel.id, head);
+  return null;
+}
+
+function LiveList(b) {
+  const ideas = latestIdeas();
+  if (!ideas) return [h("p", { class: "sub" }, "Loading…")];
+  if (!ideas.length) return [h("p", { class: "sub" }, "No ideas scored yet.")];
+  const rows = rankWith(ideas, b), c = tally(rows);
+  return [h("div", { class: "vc" }, h("span", { class: "pill selected" }, `✓ ${c.selected} selected`), h("span", { class: "pill validate_first" }, `? ${c.validate_first} validate`), h("span", { class: "pill rejected" }, `✕ ${c.rejected} rejected`)),
+    h("ol", { class: "livel" }, rows.map(r => h("li", {}, h("span", {}, r.title), h("span", { class: "vi " + r.verdict, title: VERD[r.verdict] }, ICON[r.verdict]), h("b", {}, fx(r.score)))))];
+}
+// Cheap update while a slider moves: numbers, the live ranking and the canvas, without rebuilding the pane.
+function live(id) {
+  const b = board(id);
+  document.querySelectorAll("[data-w]").forEach(e => { e.textContent = pct(b, e.dataset.w) + "%"; });
+  $("#live")?.replaceChildren(...LiveList(b));
+  const d = $("#dirty"); if (d) d.hidden = false;
+  $(".canvas")?.replaceWith(Canvas());
+}
+function BoardPane(id, head) {
+  const saved = savedBoard(id), b = board(id), edit = canEdit(), dirty = !!b.draft;
+  if (saved.id !== id) return null;
+  const set = fn => { fn(draftOf(id)); live(id); };
+  const copyName = () => state.copyName[id] ?? saved.name + " (custom)";
+  const save = async () => {
+    const d = draftOf(id), body = { weights: d.weights, min_selected_score: d.min_selected_score, min_validate_score: d.min_validate_score };
     try {
-      await api("POST", "/api/sources", { id: f.id.value, name: f.name.value, url: f.url.value, description: f.description.value });
-      renderSources();
-    } catch (e) { msg.textContent = e.message; }
+      const r = saved.is_builtin ? await api("POST", "/api/boards", { ...body, name: copyName().trim(), copy_of: id }) : await api("PATCH", "/api/boards/" + encodeURIComponent(id), body);
+      delete state.drafts[id]; delete state.copyName[id];
+      state.board = r.board.id; state.sel = { type: "board", id: r.board.id };
+      await reload(); toast(saved.is_builtin ? `Saved as a new board: ${r.board.name}.` : `${r.board.name} saved. Scores are updated everywhere.`);
+    } catch (e) { toast(e.message); }
+  };
+  return h("aside", { class: "pane" }, head("Board", b.name), h("p", { class: "sub" }, b.description),
+    h("p", { class: "sub" }, (saved.is_builtin ? "Built-in board, read-only. Changes are saved as a custom copy." : "Custom board.") + (b.target_builder ? " For: " + b.target_builder + "." : "")),
+    h("div", { class: "pact" }, h("button", { class: "btn", onclick: () => { state.board = id; state.view = "results"; state.sel = null; render(); } }, "Open results"),
+      h("button", { class: "btn ghost", onclick: () => { delete state.drafts[id]; toast(b.name + " reset to its saved weights."); } }, "Reset weights")),
+    h("p", { class: "warn", id: "dirty", hidden: !dirty }, "Unsaved changes. The ranking below is a preview."),
+    h("h3", {}, "Hypothesis weights"), h("p", { class: "sub" }, "Drag to rebalance. Weights always add up to 100%."),
+    criteria().map(c => h("label", { class: "wrow" }, h("span", {}, short(c)),
+      h("input", { type: "range", min: 0, max: Math.max(40, pct(b, c)), value: pct(b, c), disabled: !edit, "aria-label": hyp(c).name + " weight", oninput: e => set(d => { d.weights[c] = +e.target.value; }) }), h("b", { "data-w": c }, pct(b, c) + "%"))),
+    h("h3", {}, "Bars to clear"),
+    h("div", { class: "thr2" },
+      h("label", { class: "fld" }, h("span", {}, "Selected at"), h("input", { type: "number", min: 0, max: 100, value: b.min_selected_score, disabled: !edit, oninput: e => set(d => { d.min_selected_score = +e.target.value; }) })),
+      h("label", { class: "fld" }, h("span", {}, "Validate first at"), h("input", { type: "number", min: 0, max: 100, value: b.min_validate_score, disabled: !edit, oninput: e => set(d => { d.min_validate_score = +e.target.value; }) }))),
+    h("p", { class: "sub" }, "Minimums: " + (Object.entries(b.min_criterion_scores || {}).map(([k, v]) => short(k) + " " + v).join(", ") || "none")),
+    h("h3", {}, "Result, latest run"), h("div", { id: "live" }, LiveList(b)),
+    edit ? (saved.is_builtin
+      ? h("div", { class: "savebox" }, h("label", { class: "fld" }, h("span", {}, "Name of the custom copy"), h("input", { value: copyName(), maxlength: 80, oninput: e => { state.copyName[id] = e.target.value; } })), h("button", { class: "btn", onclick: save }, "Save as custom copy"))
+      : h("div", { class: "pact" }, h("button", { class: "btn", onclick: save }, "Save changes"),
+        state.confirm === "board:" + id
+          ? h("div", { class: "confirm" }, h("p", {}, `Delete the board ${saved.name}? Ideas and scores are not affected.`), h("button", { class: "btn ghost", onclick: () => { state.confirm = null; render(); } }, "Keep board"),
+            h("button", { class: "btn danger solid", onclick: () => { delete state.drafts[id]; state.sel = null; state.confirm = null; state.board = flow.default_board; write(() => api("DELETE", "/api/boards/" + encodeURIComponent(id)), saved.name + " deleted."); } }, "Delete board"))
+          : h("button", { class: "btn ghost danger", onclick: () => { state.confirm = "board:" + id; render(); } }, "Delete board"))) : h("p", { class: "note" }, "View-only account."));
+}
+
+function IdeaPane(id, head) {
+  const b = board(), c = use(`/api/ideas/${encodeURIComponent(id)}?board=${encodeURIComponent(b.id)}`);
+  if (!c.value) return h("aside", { class: "pane wide" }, head("Idea", "Idea"), Loading(c));
+  const d = c.value, i = d.idea, sec = (t, x) => (x ? h("div", { class: "dsec" }, h("h3", {}, t), h("p", {}, x)) : null);
+  // With unsaved board changes the points are recomputed here; otherwise the server's numbers are shown.
+  const ev = b.draft ? evaluate(i.scores, b) : { score: i.score, verdict: i.verdict, failed: i.failed, breakdown: d.breakdown };
+  const meta = Object.fromEntries(d.breakdown.map(x => [x.id, x]));
+  return h("aside", { class: "pane wide" }, head("Idea", i.title), h("p", { class: "sub" }, i.one_liner),
+    h("div", { class: "scoreline" }, h("b", { class: "bigscore" }, fx(ev.score)), h("span", { class: "sub" }, `of 100 on ${b.name}${b.draft ? " (unsaved weights)" : ""}`), Verdict(ev.verdict)),
+    ev.failed.length ? h("div", { class: "warn" }, "Below the minimum: " + ev.failed.map(f => `${short(f.id)} ${fx(f.actual)} (needs ${f.min})`).join(", ") + ".") : null,
+    h("h3", {}, "Where the score comes from"), h("p", { class: "sub" }, `Hypothesis score × weight = points. Scored on ${fmtDate(i.run_created_at)}${d.scoring_mode ? ", " + d.scoring_mode + " mode" : ""}.`),
+    h("div", { class: "contrib" }, ev.breakdown.map(x => {
+      const bad = ev.failed.some(f => f.id === x.id), m = meta[x.id] || {};
+      return h("button", { class: "crow" + (bad ? " fail" : ""), title: [m.formula && "Formula: " + m.formula, m.rationale].filter(Boolean).join("\n"), onclick: () => { state.view = "flow"; select("hypothesis", x.id); } },
+        h("span", {}, short(x.id)), h("span", { class: "cx" }, `${x.score == null ? "5.0*" : fx(x.score)} × ${Math.round(x.weight_pct)}%`), h("span", { class: "bt" }, h("span", { class: "bf", style: `width:${Math.min(100, x.points / 20 * 100)}%` })), h("b", {}, fx(x.points)));
+    })),
+    ev.breakdown.some(x => x.score == null) ? h("p", { class: "sub" }, "* No score was recorded, so it counts as 5.") : null,
+    h("details", { class: "why" }, h("summary", {}, "Formula and reasoning per hypothesis"), d.breakdown.map(x => h("div", { class: "dsec" }, h("h3", {}, x.name), h("p", { class: "mono" }, x.formula), x.rationale ? h("p", {}, x.rationale) : null,
+      h("p", { class: "sub" }, x.inputs_used == null ? "Inputs used were not recorded for this run." : x.inputs_used.length ? "Inputs used: " + x.inputs_used.map(f => input(f)?.label || f).join(", ") : "No inputs connected when this was scored.")))),
+    h("h3", {}, "Input values the formulas saw"),
+    d.inputs_recorded ? h("div", { class: "kvs" }, d.inputs.map(x => kv(x.label, fx(x.value, 0) + (x.detail ? " · " + x.detail : ""))))
+      : h("p", { class: "note" }, "Not recorded for this run. Input values are saved from the next crawl on."),
+    sec("Who it is for", i.target_icp), sec("Problem", i.problem), sec("Solution", i.solution), sec("Money", i.monetization), sec("First customers", i.distribution_wedge), sec("MVP scope", i.mvp_scope),
+    i.tags?.length ? h("div", {}, i.tags.map(t => h("span", { class: "tag" }, t))) : null,
+    h("h3", {}, "Evidence"),
+    d.evidence.length ? h("ul", { class: "ev" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}`))))
+      : i.source_urls?.length ? h("ul", { class: "ev" }, i.source_urls.map(u => h("li", {}, ext(u)))) : h("p", { class: "sub" }, "No linked posts."),
+    h("h3", {}, "On every board"),
+    h("ul", { class: "livel" }, d.on_boards.map(o => h("li", {}, h("span", {}, o.name), h("span", { class: "vi " + o.verdict, title: VERD[o.verdict] }, ICON[o.verdict]), h("b", {}, fx(o.score))))));
+}
+
+function AddForm() {
+  const f = {}, small = {};
+  const fld = (k, label, ph, hint, extra = {}) => h("label", { class: "fld" }, h("span", {}, label), f[k] = h("input", { placeholder: ph, ...extra }), small[k] = h("small", {}, hint || ""));
+  const form = h("form", { class: "addform", novalidate: true },
+    fld("name", "Name", "Indie Hackers", "", { maxlength: 80 }), fld("id", "Id", "indie_hackers", "Short and permanent."), fld("url", "Address", "https://…", "Optional"), fld("description", "What it covers", "Founder posts and complaints", "", { maxlength: 500 }),
+    h("button", { class: "btn" }, "Add source"));
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    const v = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value.trim()])), err = {};
+    if (!v.name) err.name = "Give it a name.";
+    if (!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(v.id)) err.id = "Use 2-40 characters: a-z, 0-9, _ or -.";
+    else if (source(v.id)) err.id = "A source with this id already exists.";
+    if (v.url && !/^https?:\/\/\S+$/i.test(v.url)) err.url = "Start with http:// or https://.";
+    for (const k of Object.keys(f)) { f[k].parentNode.classList.toggle("bad", !!err[k]); if (err[k]) small[k].textContent = err[k]; }
+    if (Object.keys(err).length) return;
+    state.adding = false;
+    write(() => api("POST", "/api/sources", v), () => (source(v.id)?.has_crawler ? `${v.name} added. It is read at the next crawl.` : `${v.name} added. No crawler exists for this id yet, so it collects nothing until one is written.`));
   });
   return form;
 }
 
-async function renderSources() {
-  const box = $("sources");
-  try {
-    const data = await loadSources();
-    $("sources-meta").textContent = data.query
-      ? `Current crawl query: "${data.query}". Signals are the raw posts and pages collected so far.`
-      : "Where the crawler looks for pain points.";
-    box.textContent = "";
-    if (canEdit) box.append(sourceForm());
-    for (const s of data.sources) {
-      const link = safeUrl(s.url);
-      box.append(el("div", { className: "card" },
-        el("div", { className: "row" },
-          link ? el("h3", {}, el("a", { href: link, textContent: s.name, rel: "noopener noreferrer" })) : el("h3", { textContent: s.name }),
-          el("span", { className: "score", textContent: `${s.signals} signals` })),
-        el("span", { className: "badge " + (s.enabled ? "selected" : "rejected"), textContent: s.enabled ? "in use" : "not in use" }),
-        el("p", { textContent: s.description }),
-        canEdit ? el("div", { className: "controls" },
-          el("button", { textContent: s.enabled ? "Disable" : "Enable", onclick: () => edit("PATCH", s.id, { enabled: !s.enabled }) }),
-          el("button", { textContent: "Remove", onclick: () => confirm(`Remove source "${s.name}"?`) && edit("DELETE", s.id) })) : ""));
-    }
-  } catch (e) {
-    box.textContent = "Could not load sources: " + e.message;
+/* ---------- pages ---------- */
+function Chart(series, note) {
+  const pts = (series || []).filter(r => r.best != null);
+  const fig = h("figure", { class: "chart" }, h("figcaption", {}, h("b", {}, "Score by crawl run", note ? h("span", { class: "sub" }, " · " + note) : null), h("span", { class: "key" }, h("i", { class: "k1" }), "Best", h("i", { class: "k2" }), "Average")));
+  if (!pts.length) { fig.append(h("p", { class: "empty" }, "No scored ideas yet. The chart starts with the first crawl.")); return fig; }
+  const W = 640, H = 130, p = 28, vals = pts.flatMap(r => [r.best, r.avg]);
+  let lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10), hi = Math.min(100, Math.ceil((Math.max(...vals) + 5) / 10) * 10);
+  if (hi - lo < 20) { lo = Math.max(0, lo - 10); hi = Math.min(100, lo + 20); }
+  const x = i => (pts.length === 1 ? W / 2 : p + i * (W - 2 * p) / (pts.length - 1)), y = v => H - p - (v - lo) * (H - 2 * p) / (hi - lo);
+  const line = k => pts.map((r, i) => (i ? "L" : "M") + x(i) + "," + y(r[k])).join(" ");
+  const every = Math.ceil(pts.length / 10);
+  fig.append(s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Best and average score per crawl run" },
+    [lo, (lo + hi) / 2, hi].map(v => [s("line", { x1: p, x2: W - p, y1: y(v), y2: y(v), class: "grid" }), s("text", { x: 2, y: y(v) + 4, class: "ax" }, String(v))]),
+    s("path", { d: line("best"), class: "l1", fill: "none" }), s("path", { d: line("avg"), class: "l2", fill: "none" }),
+    pts.map((r, i) => [
+      s("circle", { cx: x(i), cy: y(r.best), r: 3.5, class: "d1" }, s("title", {}, `${fmtDateTime(r.created_at)}: best ${fx(r.best)}, average ${fx(r.avg)}, ${r.ideas} ideas`)),
+      s("circle", { cx: x(i), cy: y(r.avg), r: 3, class: "d2" }),
+      i % every === 0 ? s("text", { x: x(i), y: H - 6, "text-anchor": "middle", class: "ax" }, fmtDate(r.created_at)) : null])));
+  return fig;
+}
+function BoardTabs() {
+  return h("div", { class: "btabs", role: "tablist" }, flow.boards.map(b => h("button", { role: "tab", "aria-selected": String(b.id === state.board), class: b.id === state.board ? "on" : "", onclick: () => { state.board = b.id; if (state.sel?.type !== "idea") state.sel = null; render(); } }, b.name, state.drafts[b.id] ? " •" : "")));
+}
+function resultRows(res) {
+  const b = board();
+  let rows = b.draft ? rankWith(res.ideas, b) : res.ideas;
+  const all = rows, q = state.q.trim().toLowerCase();
+  if (state.verdict) rows = rows.filter(r => r.verdict === state.verdict);
+  if (q) rows = rows.filter(r => [r.title, r.one_liner, r.target_icp, (r.tags || []).join(" ")].join(" ").toLowerCase().includes(q));
+  return { all, rows };
+}
+function ResultsTable(res) {
+  const { rows } = resultRows(res), C = criteria();
+  if (!res.ideas.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas yet"), h("p", {}, "Ideas appear here after a crawl finds and scores them."));
+  if (!rows.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas match"), h("p", {}, "Clear the filters to see all ideas."), h("button", { class: "btn", onclick: () => { state.q = ""; state.verdict = ""; render(); } }, "Clear filters"));
+  return h("table", { class: "rank", id: "rows" },
+    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Idea"), C.map(k => h("th", { class: "num hide-md", title: hyp(k).name }, short(k))), h("th", {}, "Verdict"), h("th", { class: "num" }, "Score"))),
+    h("tbody", {}, rows.map(r => h("tr", { tabindex: 0, class: state.sel?.type === "idea" && state.sel.id === r.idea_id ? "on" : "", onclick: () => select("idea", r.idea_id), onkeydown: e => { if (e.key === "Enter") select("idea", r.idea_id); } },
+      h("td", { class: "rk" }, r.rank), h("td", {}, h("b", {}, r.title), h("div", { class: "sub" }, r.target_icp, state.run === "all" ? " · " + fmtDate(r.run_created_at) : "")),
+      C.map(k => h("td", { class: "num hide-md heat" + (r.failed.some(f => f.id === k) ? " fail" : ""), style: `--v:${Math.max(0, ((r.scores[k] ?? 5) - 3) / 7)}` }, fx(r.scores[k]))),
+      h("td", {}, Verdict(r.verdict)), h("td", { class: "num" }, h("b", { class: "score" }, fx(r.score)))))));
+}
+function Results() {
+  const b = board(), c = use(`/api/results?board=${encodeURIComponent(b.id)}&run=${encodeURIComponent(state.run)}`), res = c.value;
+  const top = h("div", { class: "phrow" }, h("div", {}, h("h1", {}, "Board results"), h("p", { class: "sub" }, "Ideas ranked by the board you pick. Click an idea to see where its score comes from.")),
+    h("button", { class: "btn ghost", onclick: () => { state.view = "flow"; select("board", b.id); } }, "Rebalance this board"));
+  if (!res) return h("div", { class: "page" }, top, BoardTabs(), Loading(c));
+  const t = tally(resultRows(res).all), runs = [...res.score_by_run].reverse();
+  const sel = (label, value, opts, on) => h("label", { class: "fld" }, h("span", {}, label), h("select", { onchange: e => { on(e.target.value); render(); } }, opts.map(([v, l]) => h("option", { value: v, selected: v === value }, l))));
+  return h("div", { class: "page" }, top,
+    h("div", { class: "tile wide solo" }, Chart(res.score_by_run, b.draft ? "saved weights" : "")),
+    BoardTabs(),
+    b.draft ? h("p", { class: "warn" }, "This board has unsaved weight changes. The ranking below previews them. Save them from “Rebalance this board”.") : null,
+    h("div", { class: "tiles" },
+      h("div", { class: "tile" }, h("small", {}, "Top score"), h("b", {}, t.top ? fx(t.top.score) : "–"), h("span", { class: "sub" }, t.top ? t.top.title : "No ideas yet")),
+      h("div", { class: "tile" }, h("small", {}, "Verdicts"), h("div", { class: "dist" }, ["selected", "validate_first", "rejected"].map(v => (t[v] ? h("i", { class: v, style: `flex:${t[v]}` }, t[v]) : null))), h("span", { class: "sub" }, `${t.selected} selected · ${t.validate_first} validate first · ${t.rejected} rejected`))),
+    h("div", { class: "filters" },
+      h("label", { class: "fld search" }, h("span", {}, "Search"), h("input", { type: "search", placeholder: "Title, customer or tag", value: state.q, oninput: e => { state.q = e.target.value; $("#rows").replaceWith(ResultsTable(res)); } })),
+      sel("Crawl run", state.run, [["latest", "Latest run"], ["all", "All runs"], ...runs.map(r => [r.run_id, `${fmtDateTime(r.created_at)} · ${r.ideas} ideas`])], v => { state.run = v; }),
+      sel("Verdict", state.verdict, [["", "All"], ...Object.entries(VERD)], v => { state.verdict = v; })),
+    ResultsTable(res));
+}
+function Stats() {
+  const c = use("/api/stats?run=latest"), st = c.value;
+  const top = [h("h1", {}, "Statistics"), h("p", { class: "sub" }, "How the crawl and the scoring are doing across runs, sources and boards.")];
+  if (!st) return h("div", { class: "page" }, top, Loading(c));
+  const b = board(), bname = x => x.name.split(/ \/ | /).slice(0, 2).join(" ");
+  return h("div", { class: "page" }, top,
+    h("div", { class: "tile wide solo" }, Chart(st.score_by_run[b.id], b.name)), BoardTabs(),
+    h("div", { class: "sgrid" },
+      h("div", { class: "tile" }, h("h3", {}, "Signals by source"), st.signals_by_source.length ? HBars(st.signals_by_source.map(x => [x.name + (x.enabled ? "" : " (not active)"), x.signals])) : h("p", { class: "sub" }, "No sources.")),
+      h("div", { class: "tile" }, h("h3", {}, "Average score by hypothesis, latest run"), HBars(st.hypothesis_scores.map(x => [short(x.id), x.avg]), 10, 1)),
+      h("div", { class: "tile wide" }, h("h3", {}, "Inputs collected"), h("table", { class: "rank cmp" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Input"), h("th", {}, "Status"), h("th", { class: "num" }, "Signals with a value"), h("th", { class: "num" }, "Above zero"), h("th", { class: "num" }, "Average"), h("th", { class: "num" }, "Max"))),
+        h("tbody", {}, st.inputs.map(x => h("tr", { onclick: () => { state.view = "flow"; select("input", x.id); } }, h("td", {}, x.label), h("td", {}, x.status !== "collected" ? "Not collected yet" : x.signals_with_value ? "Collected" : "No values yet (next crawl)"), h("td", { class: "num" }, num(x.signals_with_value)), h("td", { class: "num" }, num(x.signals_above_zero)), h("td", { class: "num" }, fx(x.avg, 2)), h("td", { class: "num" }, x.max == null ? "–" : num(x.max))))))),
+      h("div", { class: "tile wide" }, h("h3", {}, "Crawl runs"), st.runs.length ? h("table", { class: "rank cmp flat" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Run"), h("th", {}, "Status"), h("th", {}, "Scoring"), h("th", { class: "num" }, "Signals"), h("th", { class: "num" }, "Ideas"), h("th", {}, "Source problems"))),
+        h("tbody", {}, [...st.runs].reverse().map(r => { const bad = r.sources.filter(x => x.status !== "ok"); return h("tr", {}, h("td", {}, fmtDateTime(r.created_at)), h("td", {}, r.status + (r.error ? " (" + r.error + ")" : "")), h("td", {}, r.scoring_mode || "–"), h("td", { class: "num" }, num(r.signals)), h("td", { class: "num" }, num(r.ideas)),
+          h("td", { class: "sub" }, !r.sources.length ? "not recorded for this run" : bad.length ? bad.map(x => `${source(x.source_id)?.name || x.source_id}: ${RUN_STATUS[x.status] || x.status}${x.error ? " (" + x.error + ")" : ""}`).join("; ") : "none")); }))) : h("p", { class: "sub pad" }, "No crawl has run yet.")),
+      h("div", { class: "tile wide" }, h("h3", {}, "Same ideas, different boards (latest run)"), st.ideas_across_boards.length ? h("table", { class: "rank cmp" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Idea"), st.boards.map(x => h("th", { class: "num", title: x.name }, bname(x))))),
+        h("tbody", {}, st.ideas_across_boards.map(i => h("tr", { onclick: () => { state.view = "results"; select("idea", i.idea_id); } }, h("td", {}, i.title), st.boards.map(x => { const e = i.boards[x.id]; return h("td", { class: "num" }, e ? [h("span", { class: "vi " + e.verdict, title: VERD[e.verdict] }, ICON[e.verdict]), " ", fx(e.score)] : "–"); }))))) : h("p", { class: "sub pad" }, "No ideas yet."))));
+}
+function Hypotheses() {
+  const m = use("/api/methodology").value, look = Object.fromEntries((m?.criteria || []).map(c => [c.id, c.evidence_signals || []]));
+  return h("div", { class: "page" }, h("h1", {}, "Hypotheses"), h("p", { class: "sub" }, "The 8 questions every idea is scored on: what each one reads, its formula, and how much each board counts it."),
+    m ? h("section", { class: "hsec" }, h("h2", {}, "How an idea gets its score"), h("ol", { class: "steps" }, m.scoring.map(t => h("li", {}, t)))) : null,
+    h("section", { class: "hsec crit" }, flow.hypotheses.map(c => h("details", {},
+      h("summary", {}, h("span", {}, h("b", {}, c.name), c.is_killer_risk ? [" ", h("em", { class: "risk" }, "risk")] : null, h("span", { class: "sub" }, " · " + c.category)), h("span", { class: "sub" }, c.avg_score == null ? "no scores yet" : "avg " + fx(c.avg_score))),
+      h("p", {}, c.description), h("div", { class: "formula" }, h("b", {}, "score = "), c.formula), h("p", { class: "sub" }, c.formula_detail),
+      h("h4", {}, "Inputs"), h("ul", {}, c.terms.map(t => h("li", {}, h("b", {}, (input(t.input)?.label || t.input) + ": "), t.effect, h("span", { class: "sub" }, t.in_effect ? " (connected)" : t.connected ? " (connected, input not available)" : " (not connected)")))),
+      look[c.id]?.length ? [h("h4", {}, "What to look for"), h("ul", {}, look[c.id].map(t => h("li", {}, t)))] : null,
+      h("h4", {}, "Scoring guide (1-10)"), h("ul", {}, Object.entries(c.scoring_anchors || {}).map(([k, v]) => h("li", {}, h("b", {}, k + ": "), v))),
+      h("button", { class: "linkb", onclick: () => { state.view = "flow"; select("hypothesis", c.id); } }, "Show on the canvas")))),
+    h("section", { class: "hsec" }, h("h2", {}, "Weight of each hypothesis per board"),
+      h("div", { class: "tile wide" }, h("table", { class: "rank cmp" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Board"), criteria().map(k => h("th", { class: "num", title: hyp(k).name }, short(k))), h("th", { class: "num" }, "Selected at"), h("th", { class: "num" }, "Validate at"))),
+        h("tbody", {}, flow.boards.map(b => h("tr", { onclick: () => { state.view = "flow"; state.board = b.id; select("board", b.id); } }, h("td", {}, b.name, b.is_builtin ? "" : " (custom)"), criteria().map(k => h("td", { class: "num heat", style: `--v:${Math.min(1, pct(b, k) / 30)}` }, pct(b, k) + "%")), h("td", { class: "num" }, b.min_selected_score), h("td", { class: "num" }, b.min_validate_score))))))));
+}
+
+/* ---------- shell ---------- */
+// Static icon paths (no data goes through innerHTML).
+const IC = {
+  flow: '<circle cx="5" cy="6" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 6C13 6 11 12 16.5 12M7.5 18C13 18 11 12 16.5 12"/>',
+  sources: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  data: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  hyps: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  results: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',
+  stats: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+};
+const MENU = [["flow", "Flow", null], ["sources", "Sources", "sources"], ["data", "Inputs", "dataset"], ["hyps", "Hypotheses", null], ["results", "Results", null], ["stats", "Stats", null]];
+function Menu() {
+  return h("nav", { class: "menu", "aria-label": "Main" }, h("div", { class: "brand", title: "OpenMind" }, h("span", { class: "mark" }, "◐")),
+    MENU.map(([k, l, pane]) => {
+      const on = pane ? state.view === "flow" && state.sel?.type === pane : state.view === k && !(k === "flow" && ["sources", "dataset"].includes(state.sel?.type));
+      const icon = h("span", { class: "mi" }); icon.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]}</svg>`;
+      return h("button", { class: "mb" + (on ? " on" : ""), "aria-current": on ? "page" : null, onclick: () => { state.selEdge = null; if (pane) { state.view = "flow"; state.sel = { type: pane, id: flow?.dataset.id || "signals" }; } else { state.view = k; state.sel = null; } render(); } }, icon, h("span", { class: "ml" }, l));
+    }),
+    h("div", { class: "grow" }), h("span", { class: "av", title: (state.email || "Signed in") + " · Can edit" }, (state.email || "?")[0].toUpperCase()),
+    h("button", { class: "mb", onclick: signOut }, h("span", { class: "ml" }, "Sign out")));
+}
+function SignIn() {
+  const slot = h("div", { class: "gslot" });
+  if (state.auth === "checking") slot.append(h("p", { class: "sub" }, "Checking your sign-in…"));
+  else if (!CLIENT_ID || !API_URL) slot.append(h("p", { class: "warn" }, "Sign-in is not configured, so no data is shown."));
+  else if (window.google?.accounts?.id) google.accounts.id.renderButton(slot, { type: "standard", size: "large", text: "continue_with", shape: "rectangular" });
+  else slot.append(h("p", { class: "sub" }, "Loading Google sign-in…"));
+  return h("main", { class: "signin" }, h("div", { class: "signin-card" }, h("div", { class: "mark" }, "◐"), h("h1", {}, "OpenMind"),
+    h("p", { class: "lede" }, "Turn what people complain about online into ranked business ideas."), slot,
+    state.denied ? h("p", { class: "warn" }, "That Google account is not on the allowed list.") : null,
+    h("p", { class: "fine" }, "Private workspace. Only approved Google accounts can open it.")));
+}
+
+function render() {
+  const root = $("#app"), main0 = $(".main"), ms = main0?.scrollTop || 0, ml = main0?.scrollLeft || 0, ps = $(".pane")?.scrollTop || 0;
+  if (!canEdit()) { root.replaceChildren(SignIn()); return; }
+  if (!flow) {
+    root.replaceChildren(h("main", { class: "signin" }, h("div", { class: "signin-card" }, flowError
+      ? [h("p", { class: "warn" }, "Could not load data: " + flowError), h("button", { class: "btn", onclick: () => { flowError = null; render(); reload(); } }, "Try again")]
+      : h("p", { class: "sub" }, "Loading the flow…"))));
+    return;
   }
+  const pane = Pane();
+  const main = h("main", { class: "main" }, state.view === "flow" ? [Consts(), FlowNotice(), Canvas()] : state.view === "results" ? Results() : state.view === "stats" ? Stats() : Hypotheses());
+  root.replaceChildren(h("div", { class: "app" + (pane ? " haspane" : "") }, Menu(), main, pane));
+  if (state.lastView === state.view) { main.scrollTop = ms; main.scrollLeft = ml; }
+  state.lastView = state.view;
+  if (pane) pane.scrollTop = state.lastSel === JSON.stringify(state.sel) ? ps : 0;
+  state.lastSel = JSON.stringify(state.sel);
+  if (state.scrollSel) $(".node.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  state.scrollSel = false;
+  if (state.toast) root.append(h("div", { class: "toast", role: "status" }, state.toast));
 }
-
-async function edit(method, id, body) {
-  try { await api(method, "/api/sources/" + encodeURIComponent(id), body); } catch (e) { alert(e.message); }
-  renderSources();
-}
-
-async function renderMethodology() {
-  try {
-    const m = await loadMethodology();
-    $("method-pipeline").textContent = "";
-    $("method-pipeline").append(el("ol", {}, ...m.pipeline.map(t => el("li", { textContent: t }))));
-    const inp = $("method-inputs"); inp.textContent = "";
-    inp.append(el("ul", {}, ...m.signal_fields.map(([k, v]) => el("li", {}, el("strong", { textContent: k + ": " }), v))));
-    inp.append(el("p", { className: "hint", textContent: "Pain keywords (heuristic): " + m.pain_keywords.join(", ") }));
-    inp.append(el("p", { className: "hint", textContent: "Budget keywords (heuristic): " + m.budget_keywords.join(", ") }));
-    const sc = $("method-scoring"); sc.textContent = "";
-    sc.append(el("ol", {}, ...m.scoring.map(t => el("li", { textContent: t }))));
-    const cr = $("method-criteria"); cr.textContent = "";
-    for (const c of m.criteria) {
-      const anchors = el("ul");
-      Object.entries(c.scoring_anchors).forEach(([k, v]) => anchors.append(el("li", {}, el("strong", { textContent: k + ": " }), v)));
-      const signals = el("ul", {}, ...c.evidence_signals.map(t => el("li", { textContent: t })));
-      const d = el("details", {}, el("summary", { textContent: "Evidence and scoring anchors" }),
-        el("p", {}, el("strong", { textContent: "Look for" })), signals,
-        el("p", {}, el("strong", { textContent: "Score anchors" })), anchors,
-        el("p", {}, el("strong", { textContent: "Heuristic input (no-LLM mode): " }), c.heuristic_input));
-      cr.append(el("div", { className: "card" },
-        el("div", { className: "row" }, el("h3", { textContent: c.name }),
-          el("span", { className: "score", textContent: `default weight ${Math.round(c.default_weight * 100)}%` })),
-        el("p", { className: "tags", textContent: c.category + (c.is_killer_risk ? " · killer risk" : "") }),
-        el("p", { textContent: c.description }), d));
-    }
-    const names = Object.fromEntries(m.criteria.map(c => [c.id, c.name]));
-    const pr = $("method-presets"); pr.textContent = "";
-    for (const p of m.presets) {
-      const total = Object.values(p.weights).reduce((a, b) => a + b, 0) || 1;
-      const table = el("table", { className: "weights" },
-        el("tr", {}, el("th", { textContent: "Criterion" }), el("th", { textContent: "Weight" }), el("th", { textContent: "Minimum score" })));
-      for (const id of Object.keys(names)) {
-        const w = p.weights[id] || 0, min = p.min_criterion_scores[id];
-        table.append(el("tr", {}, el("td", { textContent: names[id] }),
-          el("td", { textContent: Math.round(w / total * 100) + "%" }),
-          el("td", { textContent: min === undefined ? "-" : String(min) })));
-      }
-      pr.append(el("div", { className: "card" },
-        el("div", { className: "row" }, el("h3", { textContent: p.name }),
-          el("span", { className: "score", textContent: `selected ≥ ${p.min_selected_score}, validate ≥ ${p.min_validate_score}` })),
-        el("p", { className: "tags", textContent: "For: " + p.target_builder }),
-        el("p", { textContent: p.description }), table));
-    }
-  } catch (e) {
-    $("method-scoring").textContent = "Could not load methodology: " + e.message;
+addEventListener("keydown", e => {
+  if (!state.selEdge || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (e.key === "Escape") { state.selEdge = null; render(); }
+  if (e.key === "Delete" || e.key === "Backspace") {
+    e.preventDefault();
+    const se = edges(nodes()).find(x => x.key === state.selEdge);
+    if (se && !se.off) setEdge(se, false);
   }
-}
+});
 
-const TABS = ["sources", "hypotheses", "ideas"];
-function showTab() {
-  const name = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "ideas";
-  TABS.forEach(t => { $("tab-" + t).hidden = t !== name; });
-  document.querySelectorAll(".tabs a").forEach(a => {
-    const on = a.dataset.tab === name;
-    a.classList.toggle("active", on);
-    a.setAttribute("aria-selected", String(on));
-  });
+/* ---------- Google sign-in: nothing is shown until an allowed account signs in ---------- */
+function signOut() {
+  idToken = ""; state.auth = "out"; state.email = ""; flow = null; cache.clear(); state.drafts = {};
+  sessionStorage.removeItem("om_id_token");
+  if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
+  render();
 }
-window.addEventListener("hashchange", showTab);
-showTab();
-
-async function start() {
-  if (started) return;
-  started = true;
-  renderSources();
-  renderMethodology();
+async function refreshAuth() {
+  if (!idToken) { state.auth = "out"; return render(); }
+  state.auth = "checking"; render();
+  let ok = false;
   try {
-    ideas = await loadLive();
-  } catch (e) { $("meta").textContent = "Could not load data: " + e.message; started = false; return; }
-  if (!ideas.length) { $("meta").textContent = "No data yet. The first scheduled crawl will populate this page."; return; }
-  buildRuns();
-  const last = runs[runs.length - 1];
-  $("meta").textContent = `${ideas.length} ideas across ${runs.length} runs. Last updated ${fmtDate(last.at)} UTC.`;
-  drawChart(); fillRunSelect(); renderIdeas();
-  ["run", "verdict"].forEach(id => $(id).addEventListener("change", renderIdeas));
-  $("q").addEventListener("input", renderIdeas);
+    const resp = await fetch(API_URL + "/api/me", { headers: { Authorization: "Bearer " + idToken } });
+    const me = resp.ok ? await resp.json() : {};
+    ok = me.can_edit === true; state.email = me.email || "";
+  } catch { /* offline: stay signed out */ }
+  if (!ok) { idToken = ""; sessionStorage.removeItem("om_id_token"); state.auth = "out"; return render(); }
+  state.auth = "in"; state.denied = false; render();
+  await loadFlow(); render();
 }
-
-if (GATED) initAuth();
-else $("meta").textContent = "Sign-in is not configured, so no data is shown.";
+function initAuth() {
+  if (!CLIENT_ID || !API_URL) return render();
+  const tag = document.createElement("script");
+  tag.src = "https://accounts.google.com/gsi/client"; tag.async = true;
+  tag.onload = () => {
+    google.accounts.id.initialize({
+      client_id: CLIENT_ID,
+      callback: async resp => {
+        idToken = resp.credential; sessionStorage.setItem("om_id_token", idToken);
+        await refreshAuth();
+        if (!canEdit()) { state.denied = true; render(); }
+      },
+    });
+    if (!canEdit()) render();
+  };
+  document.head.append(tag);
+  refreshAuth();
+}
+initAuth();

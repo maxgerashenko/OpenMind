@@ -3,73 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenMind: ranked business ideas</title>
+<title>OpenMind</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>OpenMind</h1>
-  <p id="meta">Loading data…</p>
-  <div id="auth"></div>
-  <noscript>JavaScript is required.</noscript>
-</header>
-<nav class="tabs" role="tablist">
-  <a href="#sources" role="tab" data-tab="sources">Sources</a>
-  <a href="#hypotheses" role="tab" data-tab="hypotheses">Hypotheses</a>
-  <a href="#ideas" role="tab" data-tab="ideas">Ideas</a>
-</nav>
-<main>
-  <div id="tab-ideas" class="tab" role="tabpanel">
-  <section>
-    <h2>Score history</h2>
-    <p class="hint">Best and average idea score per crawl run, oldest to newest.</p>
-    <div id="chart"></div>
-  </section>
-  <section>
-    <h2>Ranked ideas</h2>
-    <div class="controls">
-      <label>Run
-        <select id="run"></select>
-      </label>
-      <label>Verdict
-        <select id="verdict">
-          <option value="">All</option>
-          <option value="selected">Selected</option>
-          <option value="validate_first">Validate first</option>
-          <option value="rejected">Rejected</option>
-        </select>
-      </label>
-      <label>Search <input id="q" type="search" placeholder="title, ICP, tag…"></label>
-    </div>
-    <div id="ideas"></div>
-  </section>
-  </div>
-  <div id="tab-sources" class="tab" role="tabpanel" hidden>
-  <section>
-    <h2>Sources</h2>
-    <p class="hint" id="sources-meta">Where the crawler looks for pain points.</p>
-    <div id="sources"></div>
-  </section>
-  </div>
-  <div id="tab-hypotheses" class="tab" role="tabpanel" hidden>
-  <section>
-    <h2>From crawled posts to a score</h2>
-    <div id="method-pipeline"></div>
-    <h2>Input data used</h2>
-    <p class="hint">Fields of every crawled post, and what each one feeds.</p>
-    <div id="method-inputs"></div>
-    <h2>How ideas are scored</h2>
-    <p class="hint" id="method-meta">The criteria and techniques used to score every idea.</p>
-    <div id="method-scoring"></div>
-    <h2>The 8 criteria</h2>
-    <div id="method-criteria"></div>
-    <h2>Scoring presets</h2>
-    <p class="hint">A preset sets each criterion's weight, minimum scores, and the thresholds for each verdict.</p>
-    <div id="method-presets"></div>
-  </section>
-  </div>
-</main>
-<footer>Data is served by a private API after Google sign-in.</footer>
+<div id="app"></div>
+<noscript>JavaScript is required.</noscript>
 <script src="config.js"></script>
 <script src="auth-config.js"></script>
 <script src="app.js"></script>

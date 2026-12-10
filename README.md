@@ -117,7 +117,7 @@ There are three ways to trigger a skill:
 
 ## Static results site (GitHub Pages)
 
-`docs/` is a static site that shows ranked ideas, sources and methodology. It publishes **no data files**: after Google sign-in it fetches everything from the Cloudflare Worker (`worker/`), which verifies the Google token and an email allowlist (Worker secrets). Repo history before this change still contains the old CSV/JSON exports.
+`docs/` is a static site built around the scoring flow as a node canvas (Sources -> Raw signals -> Inputs -> Hypotheses -> Boards), with Board results, Statistics and Hypotheses pages. The approved design it follows is kept in `design/canvas-demo/`; the API it reads is described in `worker/FLOW_API.md`. It publishes **no data files**: after Google sign-in it fetches everything from the Cloudflare Worker (`worker/`), which verifies the Google token and an email allowlist (Worker secrets). Repo history before this change still contains the old CSV/JSON exports.
 
 - `uv run openmind export-csv [--out PATH] [--require-d1]` is a local-only utility that dumps every idea with its score and verdict. Do not commit its output.
 - `.github/workflows/daily-crawl.yml` runs daily at 1:00 AM New York time (two UTC crons plus a time-zone gate): crawl and save to D1. Nothing is committed back to `main`.
