@@ -1,6 +1,6 @@
 # OpenMind API (Cloudflare Worker)
 
-Serves `GET /api/ideas` (same flat rows as `docs/data/ideas.csv`, scored with each run's preset) and `GET /api/health` from the D1 database `openmind` via a D1 binding. Reads are public. The only writes are `POST /api/sources`, `PATCH|DELETE /api/sources/:id`, which need a Google ID token (`Authorization: Bearer`) from an email on the allowlist; `GET /api/me` reports whether the token may edit. CORS only for `ALLOWED_ORIGIN` (the GitHub Pages origin).
+Serves `GET /api/ideas` (same flat rows as `docs/data/ideas.csv`, scored with each run's preset) and `GET /api/health` from the D1 database `openmind` via a D1 binding. Only `GET /api/health` is public; every other endpoint needs a Google ID token from an allowed email (401 otherwise), so no data is published as static files. The only writes are `POST /api/sources`, `PATCH|DELETE /api/sources/:id`, which need a Google ID token (`Authorization: Bearer`) from an email on the allowlist; `GET /api/me` reports whether the token may edit. CORS only for `ALLOWED_ORIGIN` (the GitHub Pages origin).
 
 Built-in presets live in `src/presets.json`, generated from Python: `uv run python scripts/gen_worker_presets.py` (a pytest fails if it drifts).
 

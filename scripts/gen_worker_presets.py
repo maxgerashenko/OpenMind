@@ -1,4 +1,4 @@
-"""Regenerate worker/src/presets.json and the methodology JSON (Worker + docs/data) from Python (single source of truth)."""
+"""Regenerate worker/src/presets.json and the methodology JSON (Worker only; nothing is published as static data) from Python (single source of truth)."""
 
 import json
 from pathlib import Path
@@ -11,7 +11,6 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "worker" / "src" / "presets.json"
 METHODOLOGY_OUTS = [
     ROOT / "worker" / "src" / "methodology.json",
-    ROOT / "docs" / "data" / "methodology.json",
 ]
 
 

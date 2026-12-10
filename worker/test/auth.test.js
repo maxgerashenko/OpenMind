@@ -73,3 +73,16 @@ test("validateSource rejects bad input", () => {
   assert.ok(validateSource({ enabled: "yes" }, true).error);
   assert.ok(validateSource({ id: "ok", name: "x", url: "https://a.b" }).value);
 });
+
+test("reads need a valid sign-in; only health is public", async () => {
+  const { env } = makeEnv();
+  env.DB = { prepare: () => ({ all: async () => ({ results: [] }) }) };
+  for (const path of ["/api/ideas", "/api/sources", "/api/methodology"]) {
+    assert.equal((await call(req("GET", path), env)).status, 401, path);
+    assert.equal((await call(req("GET", path, await token({ email: "stranger@example.com" })), env)).status, 401, path);
+  }
+  assert.equal((await call(req("GET", "/api/health"), env)).status, 200);
+  const ok = await call(req("GET", "/api/methodology", await token()), env);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get("Cache-Control"), "private, no-store");
+});

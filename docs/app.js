@@ -1,26 +1,6 @@
 "use strict";
-// Loads ideas live from the Cloudflare Worker API (worker/), falling back to
-// data/ideas.csv (written by `openmind export-csv`), and renders them.
+// Loads ideas from the Cloudflare Worker API (worker/) after Google sign-in. Nothing is published as static data.
 // All CSV content is crawled/LLM text, so it is only ever inserted via textContent.
-
-function parseCSV(text) {
-  const rows = []; let row = [], field = "", inQ = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inQ) {
-      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else inQ = false; }
-      else field += c;
-    } else if (c === '"') inQ = true;
-    else if (c === ",") { row.push(field); field = ""; }
-    else if (c === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
-    else if (c !== "\r") field += c;
-  }
-  if (field !== "" || row.length) { row.push(field); rows.push(row); }
-  if (!rows.length) return [];
-  const [head, ...body] = rows;
-  return body.filter(r => r.length === head.length)
-    .map(r => Object.fromEntries(head.map((h, i) => [h, r[i]])));
-}
 
 const $ = id => document.getElementById(id);
 function el(tag, props = {}, ...kids) {
@@ -111,38 +91,25 @@ function renderIdeas() {
   });
 }
 
-// Set after deploying the Worker (see worker/README.md). Empty = CSV only.
+// Set by deploy-worker.yml (see worker/README.md).
 const API_URL = (window.OPENMIND_API_URL || "").replace(/\/$/, "");
 
-async function loadLive() {
-  const resp = await fetch(API_URL + "/api/ideas", { signal: AbortSignal.timeout(8000) });
+// Reads need a Google ID token; the Worker answers 401 otherwise.
+async function apiGet(path) {
+  const resp = await fetch(API_URL + path, { headers: { Authorization: "Bearer " + idToken }, signal: AbortSignal.timeout(10000) });
+  if (resp.status === 401) { signOut(); throw new Error("sign in again"); }
   if (!resp.ok) throw new Error("HTTP " + resp.status);
-  return (await resp.json()).ideas;
+  return resp.json();
 }
-
-async function loadCsv() {
-  const resp = await fetch("data/ideas.csv", { cache: "no-cache" });
-  if (!resp.ok) throw new Error("HTTP " + resp.status);
-  return parseCSV(await resp.text());
-}
-
-async function loadSources() {
-  try {
-    if (!API_URL) throw new Error("no API configured");
-    const resp = await fetch(API_URL + "/api/sources", { signal: AbortSignal.timeout(8000) });
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    return await resp.json();
-  } catch (e) {
-    const resp = await fetch("data/sources.json", { cache: "no-cache" });
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    return await resp.json();
-  }
-}
+const loadLive = async () => (await apiGet("/api/ideas")).ideas;
+const loadSources = () => apiGet("/api/sources");
+const loadMethodology = () => apiGet("/api/methodology");
 
 // ---- Google sign-in (editing sources). Reads stay public; the Worker checks the token + allowlist. ----
 const CLIENT_ID = window.OPENMIND_GOOGLE_CLIENT_ID || "";
 let idToken = sessionStorage.getItem("om_id_token") || "";
 let canEdit = false;
+let started = false;
 // Cosmetic gate: with sign-in configured, the page stays hidden until an allowed account signs in.
 // The data files are still public, so this hides the UI only.
 const GATED = !!(CLIENT_ID && API_URL);
@@ -165,7 +132,7 @@ function signOut() {
   idToken = ""; canEdit = false; applyGate();
   sessionStorage.removeItem("om_id_token");
   if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
-  renderAuth(); renderSources();
+  started = false; renderAuth();
 }
 
 async function refreshAuth() {
@@ -177,7 +144,8 @@ async function refreshAuth() {
       if (!canEdit) { idToken = ""; sessionStorage.removeItem("om_id_token"); }
     } catch { /* offline: stay read-only */ }
   }
-  applyGate(); renderAuth(); renderSources();
+  applyGate(); renderAuth();
+  if (canEdit) start();
 }
 
 function renderAuth() {
@@ -266,19 +234,6 @@ async function edit(method, id, body) {
   renderSources();
 }
 
-async function loadMethodology() {
-  try {
-    if (!API_URL) throw new Error("no API configured");
-    const resp = await fetch(API_URL + "/api/methodology", { signal: AbortSignal.timeout(8000) });
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    return await resp.json();
-  } catch (e) {
-    const resp = await fetch("data/methodology.json", { cache: "no-cache" });
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    return await resp.json();
-  }
-}
-
 async function renderMethodology() {
   try {
     const m = await loadMethodology();
@@ -341,26 +296,22 @@ function showTab() {
 window.addEventListener("hashchange", showTab);
 showTab();
 
-async function main() {
+async function start() {
+  if (started) return;
+  started = true;
   renderSources();
   renderMethodology();
-  initAuth();
-  let source = "live";
   try {
-    if (!API_URL) throw new Error("no API configured");
     ideas = await loadLive();
-    if (!ideas.length) throw new Error("live API returned no ideas");
-  } catch (e) {
-    source = "CSV snapshot";
-    try { ideas = await loadCsv(); }
-    catch (e2) { $("meta").textContent = "Could not load data: " + e2.message; return; }
-  }
+  } catch (e) { $("meta").textContent = "Could not load data: " + e.message; started = false; return; }
   if (!ideas.length) { $("meta").textContent = "No data yet. The first scheduled crawl will populate this page."; return; }
   buildRuns();
   const last = runs[runs.length - 1];
-  $("meta").textContent = `${ideas.length} ideas across ${runs.length} runs. Last updated ${fmtDate(last.at)} UTC. Source: ${source}.`;
+  $("meta").textContent = `${ideas.length} ideas across ${runs.length} runs. Last updated ${fmtDate(last.at)} UTC.`;
   drawChart(); fillRunSelect(); renderIdeas();
   ["run", "verdict"].forEach(id => $(id).addEventListener("change", renderIdeas));
   $("q").addEventListener("input", renderIdeas);
 }
-main();
+
+if (GATED) initAuth();
+else $("meta").textContent = "Sign-in is not configured, so no data is shown.";
