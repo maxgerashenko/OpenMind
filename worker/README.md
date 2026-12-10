@@ -4,13 +4,8 @@ Serves `GET /api/ideas` (same flat rows as `docs/data/ideas.csv`, scored with ea
 
 Built-in presets live in `src/presets.json`, generated from Python: `uv run python scripts/gen_worker_presets.py` (a pytest fails if it drifts).
 
-## Deploy (once)
-```
-cd worker && npm install
-npx wrangler login      # opens browser; or export CLOUDFLARE_API_TOKEN (Workers Scripts:Edit)
-npx wrangler deploy
-```
-Copy the printed `https://openmind-api.<subdomain>.workers.dev` URL into `docs/config.js` (`OPENMIND_API_URL`) and merge. Until then the site uses the CSV.
+## Deploy
+Automatic: `.github/workflows/deploy-worker.yml` deploys on pushes to `main` that touch `worker/`, writes the Worker URL into `docs/config.js`, and redeploys the site. One-time setup in the browser: create a Cloudflare API token with **Workers Scripts: Edit** and add repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (`4735e5a50676da117b009b2d9551b2d4`). Then run the workflow once from the Actions tab (or merge).
 
 If your Pages origin differs from `https://maxgerashenko.github.io`, edit `ALLOWED_ORIGIN` in `wrangler.toml`.
 
