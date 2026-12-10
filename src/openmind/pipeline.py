@@ -10,7 +10,7 @@ from openmind.config import Settings, get_settings
 from openmind.discovery import crawl_sources_with_report
 from openmind.discovery.base import BaseCrawler
 from openmind.llm import LLMClient, build_llm_client
-from openmind.models import CrawlRequest, DiscoveryRun, SourceType, is_pain_signal
+from openmind.models import CrawlRequest, DiscoveryRun, SignalKind, SourceType, is_pain_signal
 from openmind.storage.db import Database
 
 
@@ -83,6 +83,9 @@ async def run_discovery_pipeline(
             idea.run_id = run.id
         db.save_ideas(run.id, ideas)
         db.save_idea_inputs(run.id, ideas, pain_points, pain_signals)
+        # Link each idea to real apps (launch posts it came from, matching for-sale listings).
+        listings = [s for s in signals if s.metadata.get("signal_kind") == SignalKind.LISTING]
+        db.save_idea_matches(run.id, ideas, pain_points, pain_signals, listings, request.query)
         run.idea_count = len(ideas)
 
         run.status = "completed"

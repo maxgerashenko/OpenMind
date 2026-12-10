@@ -118,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
             f"Backfilled {done['runs']} run(s): {done['signal_inputs']} signal inputs, "
             f"{done['idea_inputs']} idea inputs ({db.backend})."
         )
+        links = db.backfill_matches()
+        print(
+            f"Linked {links['ideas']} idea(s) in {links['runs']} run(s) to real apps: "
+            f"{links['matches']} link(s) ({db.backend})."
+        )
         return 0
 
     if args.command == "export-csv":

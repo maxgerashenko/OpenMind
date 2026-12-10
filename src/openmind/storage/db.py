@@ -8,7 +8,9 @@ import sqlite3
 import logging
 from typing import Any, Iterator
 
+from openmind.matching import MATCH_SCHEMA_SQL, MATCH_VERSION, matches_json, match_idea
 from openmind.models import (
+    is_pain_signal,
     BusinessIdea,
     CriterionScore,
     DiscoveryRun,
@@ -192,6 +194,7 @@ class Database:
             conn.executescript(BASE_SCHEMA_SQL)
             # Canvas flow tables (additive: new tables only, existing ones are untouched).
             conn.executescript(FLOW_SCHEMA_SQL)
+            conn.executescript(MATCH_SCHEMA_SQL)
             for row in SETTINGS_SEED_ROWS:
                 conn.execute(SETTINGS_SEED_SQL, row)
             # Idempotent seed: never overwrites rows that were edited in the table.
@@ -360,6 +363,74 @@ class Database:
                 run_id, self.get_ideas(run_id), self.get_pain_points(run_id), signals
             )
             done["runs"] += 1
+        return done
+
+    def save_idea_matches(
+        self, run_id: str, ideas: list[BusinessIdea], pain_points: list[PainPoint],
+        pain_signals: list[RawSignal], listings: list[RawSignal], query: str = "",
+    ) -> dict[str, int]:
+        """Link each idea to real apps (launch posts, for-sale listings) and record that it was checked."""
+        pp_by_id = {pp.id: pp for pp in pain_points}
+        sig_by_id = {s.id: s for s in pain_signals}
+        now = datetime.now(timezone.utc).isoformat()
+        match_rows: list[tuple[Any, ...]] = []
+        check_rows: list[tuple[Any, ...]] = []
+        for idea in ideas:
+            pp = pp_by_id.get(idea.pain_point_id)
+            linked = [sig_by_id[sid] for sid in (pp.signal_ids if pp else []) if sid in sig_by_id]
+            found = match_idea(idea, pp, linked, listings, query)
+            check_rows.append((idea.id, run_id, MATCH_VERSION, len(listings), len(found), now))
+            match_rows += [
+                (idea.id, run_id, m["signal_id"], m["kind"], m["app_name"], m["app_url"], m["source"],
+                 m["method"], m["confidence"], m["reason"], m["matched_terms"], matches_json(m["details"]), now)
+                for m in found
+            ]
+        with self._connect() as conn:
+            if ideas:
+                ids = [i.id for i in ideas]
+                marks = ",".join("?" for _ in ids)
+                conn.execute(f"DELETE FROM idea_matches WHERE idea_id IN ({marks})", tuple(ids))
+        n = self._insert_many(
+            "INSERT OR REPLACE INTO idea_matches (idea_id, run_id, signal_id, kind, app_name, app_url, source, "
+            "method, confidence, reason, matched_terms, details_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            match_rows,
+        )
+        self._insert_many(
+            "INSERT OR REPLACE INTO idea_match_checks (idea_id, run_id, version, listings_considered, matches, checked_at) "
+            "VALUES (?,?,?,?,?,?)",
+            check_rows,
+        )
+        return {"ideas": len(check_rows), "matches": n}
+
+    def get_idea_matches(self, idea_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM idea_matches WHERE idea_id = ? ORDER BY confidence DESC, app_name", (idea_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def backfill_matches(self) -> dict[str, int]:
+        """Link ideas saved before matching existed (or under older rules). Idempotent."""
+        with self._connect() as conn:
+            run_ids = [
+                r["id"] for r in conn.execute(
+                    "SELECT DISTINCT i.run_id AS id FROM ideas i LEFT JOIN idea_match_checks c "
+                    "ON c.idea_id = i.id AND c.version = ? WHERE c.idea_id IS NULL",
+                    (MATCH_VERSION,),
+                ).fetchall()
+            ]
+        done = {"runs": 0, "ideas": 0, "matches": 0}
+        for run_id in run_ids:
+            run = self.get_run(run_id)
+            signals = self.get_signals(run_id)
+            res = self.save_idea_matches(
+                run_id, self.get_ideas(run_id), self.get_pain_points(run_id),
+                [s for s in signals if is_pain_signal(s)], [s for s in signals if not is_pain_signal(s) and s.metadata.get("signal_kind") == "listing"],
+                run.query if run else "",
+            )
+            done["runs"] += 1
+            done["ideas"] += res["ideas"]
+            done["matches"] += res["matches"]
         return done
 
     def save_run(self, run: DiscoveryRun) -> None:
