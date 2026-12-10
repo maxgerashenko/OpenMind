@@ -137,6 +137,11 @@ function seed(sqlite, bare) {
         run("INSERT INTO idea_inputs VALUES (?, ?, 'pain_words', ?, 'frustrated, manual, hours')", iid, runId, 3 - (k % 3));
         run("INSERT INTO idea_inputs VALUES (?, ?, 'upvotes', ?, '')", iid, runId, 214 - k * 30);
         run("INSERT INTO idea_inputs VALUES (?, ?, 'budget_words', ?, 'invoice, team')", iid, runId, 2 - (k % 2));
+        run("INSERT INTO idea_inputs VALUES (?, ?, 'comments', ?, '')", iid, runId, 40 - k * 6);
+        run("INSERT INTO idea_inputs VALUES (?, ?, 'post_type', ?, '')", iid, runId, [1, 0.33, 1, -0.5, 0, 1][k % 6]);
+        run("INSERT INTO idea_inputs VALUES (?, ?, 'post_age_years', ?, '')", iid, runId, [0.2, 0.8, 1.6, 2.5, 4, 0.1][k % 6]);
+        run("INSERT INTO idea_inputs VALUES (?, ?, 'threads', ?, '')", iid, runId, 1 + (k % 4));
+        run("INSERT INTO idea_inputs VALUES (?, ?, 'community', ?, '')", iid, runId, 1 + (k % 3));
       }
     });
   }

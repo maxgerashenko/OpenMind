@@ -342,12 +342,14 @@ class Database:
             )
 
     def backfill_inputs(self) -> dict[str, int]:
-        """Compute inputs for runs saved before the flow tables existed. Idempotent."""
+        """Compute inputs for runs saved before an input existed (flow tables, post type, age, threads). Idempotent."""
         with self._connect() as conn:
             run_ids = [
                 r["id"] for r in conn.execute(
-                    "SELECT id FROM runs WHERE id NOT IN (SELECT DISTINCT run_id FROM signal_inputs) "
-                    "AND id IN (SELECT DISTINCT run_id FROM signals)"
+                    "SELECT id FROM runs WHERE id NOT IN "
+                    "(SELECT DISTINCT run_id FROM signal_inputs WHERE input_id = 'threads') "
+                    "AND id IN (SELECT DISTINCT run_id FROM signals "
+                    "WHERE source IN ('hackernews', 'reddit', 'web', 'rss'))"
                 ).fetchall()
             ]
         done = {"runs": 0, "signal_inputs": 0, "idea_inputs": 0}

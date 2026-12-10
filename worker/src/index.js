@@ -5,11 +5,12 @@
 // CORS is limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
 import presetData from "./presets.json" with { type: "json" };
 import { authorize } from "./auth.js";
+import { createCustom, deleteCustom, updateCustom } from "./custom.js";
 import { CrawlError, getCrawlStatus, startCrawl } from "./crawl.js";
 import methodology from "./methodology.json" with { type: "json" };
 import {
   ApiError, createBoard, deleteBoard, getBoards, getFlow, getIdea, getResults, getSignals,
-  getStats, setConnection, updateBoard,
+  getStats, previewCustom, setConnection, updateBoard,
 } from "./flow.js";
 
 const FALLBACK_PRESET = "bootstrapped_micro_saas";
@@ -199,11 +200,12 @@ export default {
     const { pathname } = url;
     const noStore = { "Cache-Control": "private, no-store" };
     if (request.method !== "GET" && request.method !== "HEAD") {
-      const m = /^\/api\/(sources|boards|connections|crawl)(?:\/([^/]+))?$/.exec(pathname);
+      const m = /^\/api\/(sources|boards|connections|crawl|hypotheses)(?:\/([^/]+))?$/.exec(pathname);
       const method = request.method, id = m?.[2] ? decodeURIComponent(m[2]) : null;
       const allowed = m && (
         m[1] === "connections" ? !id && (method === "POST" || method === "DELETE")
           : m[1] === "crawl" ? !id && method === "POST"
+          : m[1] === "hypotheses" ? (method === "POST" && (!id || id === "preview")) || ((method === "PATCH" || method === "DELETE") && !!id && id !== "preview")
           : (method === "POST" && !id) || ((method === "PATCH" || method === "DELETE") && !!id));
       if (!allowed) return json({ error: "method not allowed" }, 405, { Allow: "GET, HEAD, POST, PATCH, DELETE, OPTIONS" });
       // Browser writes must come from the Pages origin; the bearer token is the real gate.
@@ -225,6 +227,12 @@ export default {
           const from = method === "DELETE" ? url.searchParams.get("from") : body?.from;
           const to = method === "DELETE" ? url.searchParams.get("to") : body?.to;
           return json(await setConnection(env.DB, from, to, method === "POST", email, body ?? {}));
+        }
+        if (m[1] === "hypotheses") {
+          if (method === "POST" && id === "preview") return json(await previewCustom(env.DB, body), 200, noStore);
+          if (method === "POST") return json(await createCustom(env.DB, body, email), 201);
+          if (method === "PATCH") return json(await updateCustom(env.DB, id, body, email));
+          return json(await deleteCustom(env.DB, id, email));
         }
         if (method === "POST") return json(await createBoard(env.DB, body), 201);
         if (method === "PATCH") return json(await updateBoard(env.DB, id, body));

@@ -229,3 +229,46 @@ scale (they are normalised), at least one above 0. `min_criterion_scores` 1-10. 
 "Reset weights" on a built-in board and live re-ranking while dragging sliders are client-side:
 re-apply the scoring rule above to `ideas[].scores`. Persist with `POST /api/boards` (copy) or
 `PATCH` (custom board).
+
+
+## 6. Custom hypotheses (extra 1-10 scores, separate from the 8 built-in ones)
+
+AGENTS.md: the 8 criteria stay read-only; custom hypotheses are extra, always `is_custom: true`, and only custom
+boards can weight them. Built-in board results never change.
+
+Stored in D1 `custom_hypotheses` (`migrations/0003_custom_hypotheses.sql`, additive; seeds `custom_real_user_voice`,
+`custom_fresh_demand`, `custom_repeat_pain`). Ids always start with `custom_`. Deleting is a soft delete.
+
+Formula model (data only, validated server-side, never evaluated as text): `score = clamp(start + sum(terms), 1, 10)`.
+
+```jsonc
+{ "base": 2, "terms": [
+  { "inputs": ["upvotes", "comments"], "fn": "log", "coef": 2 },                         // coef x log10(1 + sum + offset)
+  { "inputs": ["threads"], "fn": "linear", "coef": 1.5, "offset": -1, "input_min": 0 },  // coef x (sum + offset)
+  { "inputs": ["post_age_years"], "fn": "tiers", "tiers": [{ "lt": 1, "add": 3 }, { "lt": 3, "add": 1.5 }], "otherwise": 0 }
+  // optional per term: input_min, input_max (clamp the input), floor, cap (clamp the points)
+] }
+```
+
+Up to 6 terms, 1-3 inputs per term, up to 20 custom hypotheses. Allowed inputs: per-idea, collected ones
+(`flow.custom_inputs`): not `money_mentioned` (kept out until amounts are tied to what someone pays), not
+revenue/capital/reviews. Scores are computed on read from `idea_inputs`, so they also apply to past runs. An idea
+with no value for any input of the formula is **unscored** (not 0). On a board, an unscored hypothesis counts as 5
+in the weighted score (same rule as the 8), but a **minimum on a custom hypothesis is not failed by an unscored
+idea** (the built-in rule "missing = 0 for minimums" stays for the 8).
+
+| Call | What |
+|---|---|
+| `GET /api/flow` | `hypotheses[]` now also lists custom ones (`is_custom`, `spec`, `scored_ideas`), `custom_inputs[]` |
+| `POST /api/hypotheses` | `{name, description?, spec, anchors?}` -> `201 {id}` |
+| `PATCH /api/hypotheses/:id` | any of `name`, `description`, `spec`, `anchors` (custom only; built-in id -> 409) |
+| `DELETE /api/hypotheses/:id` | soft delete; boards that weighted it keep working without it |
+| `POST /api/hypotheses/preview` | `{spec, id?}` -> latest-run effect before saving: scored/unscored, average (before/after when `id`), score buckets, sample ideas, custom boards' verdict changes. Saves nothing. |
+
+Boards: `weights` / `min_criterion_scores` of a **custom** board may use custom ids (`GET /api/boards` lists them in
+`criteria`). Built-in boards never include them.
+
+New inputs these three need (computed at crawl, see `src/openmind/flow.py`): `post_type` (+1 user question or
+complaint, 0 unclear, -1 promo, from the title only), `post_age_years` (Hacker News and Reddit only; newest linked
+post), `threads` (distinct post links behind an idea). `community` (already stored per idea as a count) is
+the number of distinct communities. `backfill-inputs` fills them for past runs at the next crawl.

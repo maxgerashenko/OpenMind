@@ -318,6 +318,52 @@
       "unit": "dollar amounts"
     },
     {
+      "description": "Whether a post reads like a real user asking or complaining (+1), a seller promoting their own product (-1), or neither (0). Averaged over the posts behind an idea.",
+      "id": "post_type",
+      "label": "Post type",
+      "note": "A rough title check, not a judgement of the whole post.",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit",
+        "web",
+        "rss"
+      ],
+      "read_from": "post title only (Show HN, Launch HN, \"I built\" = promo; a question or a pain word = user)",
+      "status": "collected",
+      "unit": "-1 promo, 0 unclear, +1 user"
+    },
+    {
+      "description": "How old the newest post behind an idea is.",
+      "id": "post_age_years",
+      "label": "Post age",
+      "note": "Only posts with a publish date count; web and RSS hits often have none.",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit"
+      ],
+      "read_from": "the date the post was published (Hacker News, Reddit)",
+      "status": "collected",
+      "unit": "years"
+    },
+    {
+      "description": "How many separate posts (threads) back the same idea.",
+      "id": "threads",
+      "label": "Threads",
+      "note": "",
+      "per_idea": true,
+      "provided_by": [
+        "hackernews",
+        "reddit",
+        "web",
+        "rss"
+      ],
+      "read_from": "distinct post links behind an idea",
+      "status": "collected",
+      "unit": "distinct posts"
+    },
+    {
       "description": "Monthly revenue of small software businesses listed for sale.",
       "id": "revenue",
       "label": "Revenue",
@@ -373,9 +419,12 @@
       "pain_words",
       "budget_words",
       "money_mentioned",
+      "post_type",
+      "threads",
       "upvotes",
       "comments",
-      "community"
+      "community",
+      "post_age_years"
     ],
     "microns": [
       "revenue",
@@ -388,20 +437,27 @@
       "pain_words",
       "budget_words",
       "money_mentioned",
+      "post_type",
+      "threads",
       "upvotes",
       "comments",
-      "community"
+      "community",
+      "post_age_years"
     ],
     "rss": [
       "pain_words",
       "budget_words",
       "money_mentioned",
+      "post_type",
+      "threads",
       "community"
     ],
     "web": [
       "pain_words",
       "budget_words",
       "money_mentioned",
+      "post_type",
+      "threads",
       "community"
     ]
   }

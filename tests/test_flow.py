@@ -19,11 +19,15 @@ from openmind.flow import (
     INPUTS_BY_ID,
     NOT_COLLECTED,
     SOURCE_PROVIDES,
+    classify_post,
+    compute_idea_inputs,
     compute_signal_inputs,
     connections_from_edges,
     default_connections,
     flow_edge_seed_rows,
 )
+from datetime import datetime, timedelta, timezone
+
 from openmind.models import CrawlRequest, RawSignal, SignalKind, SourceType
 from openmind.pipeline import run_discovery_pipeline
 from openmind.storage.db import Database
@@ -266,7 +270,9 @@ async def test_pipeline_stores_inputs_outcomes_and_wiring(tmp_path):
     ideas = db.get_ideas(run.id)
     assert ideas and all(len(i.criterion_scores) == 8 for i in ideas)
     idea_inputs = {r["input_id"]: r for r in db.get_idea_inputs(ideas[0].id)}
-    assert {"pain_words", "budget_words", "upvotes", "comments", "community", "money_mentioned"} == set(idea_inputs)
+    assert {"pain_words", "budget_words", "upvotes", "comments", "community", "money_mentioned",
+            "post_type", "threads"} <= set(idea_inputs)
+    assert idea_inputs["threads"]["value_num"] >= 1
     # listings never reach an idea
     assert all("microns" not in u for i in ideas for u in i.source_urls)
 
@@ -308,3 +314,54 @@ async def test_backfill_inputs_for_older_runs(tmp_path):
     assert db.get_signal_inputs(run.id) == expected
     assert db.get_idea_inputs(db.get_ideas(run.id)[0].id)
     assert db.backfill_inputs()["runs"] == 0
+
+    # a run saved before post type / age / threads existed gets just those added (it already had the rest)
+    with db._connect() as conn:
+        conn.execute("DELETE FROM signal_inputs WHERE input_id IN ('post_type', 'post_age_years', 'threads')")
+        conn.execute("DELETE FROM idea_inputs WHERE input_id IN ('post_type', 'post_age_years', 'threads')")
+    assert db.backfill_inputs()["runs"] == 1
+    assert db.get_signal_inputs(run.id) == expected
+    assert {r["input_id"] for r in db.get_idea_inputs(db.get_ideas(run.id)[0].id)} >= {"post_type", "threads"}
+    assert db.backfill_inputs()["runs"] == 0
+
+
+def test_classify_post_is_a_title_check():
+    assert classify_post("Show HN: I built an invoice chaser") == (-1, "promo")
+    assert classify_post("Launch HN: Acme (YC S24)") == (-1, "promo")
+    assert classify_post("How do you handle client invoices?") == (1, "user")
+    assert classify_post("Frustrated with manual reporting") == (1, "user")
+    assert classify_post("Quarterly update on the market") == (0, "unclear")
+    # a seller who also asks a question is still a seller
+    assert classify_post("I built a tool, would you use it?") == (-1, "promo")
+
+
+def test_new_signal_inputs_post_type_age_and_threads():
+    published = datetime(2025, 6, 1, tzinfo=timezone.utc)
+    sig = _post(published_at=published, crawled_at=published + timedelta(days=365))
+    got = {i: (num, text) for i, num, text in compute_signal_inputs(sig)}
+    assert got["post_type"][0] == 1.0
+    assert got["post_age_years"][0] == 1.0
+    assert got["threads"] == (1.0, "https://news.ycombinator.com/item?id=1")
+    # no publish date = no age (never a made-up zero)
+    assert "post_age_years" not in {i for i, _, _ in compute_signal_inputs(_post())}
+    # web hits carry no age
+    web = {i for i, _, _ in compute_signal_inputs(_post(source=SourceType.WEB_SEARCH, published_at=published))}
+    assert "post_age_years" not in web and "threads" in web
+
+
+def test_idea_inputs_count_threads_communities_and_newest_age():
+    from openmind.agents.analyzer import _heuristic_extract_pain_points
+
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    posts = [
+        _post(external_id="a", url="https://x/1", community="r/a", published_at=now - timedelta(days=100), crawled_at=now),
+        _post(external_id="b", url="https://x/2", community="r/b", published_at=now - timedelta(days=800), crawled_at=now,
+              title="Show HN: I built a reporting tool"),
+        _post(external_id="c", url="https://x/2", community="r/b", crawled_at=now),
+    ]
+    pp = _heuristic_extract_pain_points(posts, "q")[0]
+    got = {i: (num, text) for i, num, text in compute_idea_inputs(pp, posts)}
+    assert got["threads"][0] == 2.0  # two distinct links
+    assert got["community"][0] == 2.0
+    assert got["post_age_years"][0] == round(100 / 365.25, 2)  # newest dated post
+    assert got["post_type"][0] == round((1 - 1 + 1) / 3, 2)
