@@ -2,6 +2,7 @@
 // Only GET/HEAD/OPTIONS are served, only fixed SELECTs are run, and CORS is
 // limited to env.ALLOWED_ORIGIN. The D1 binding keeps credentials server-side.
 import presetData from "./presets.json" with { type: "json" };
+import methodology from "./methodology.json" with { type: "json" };
 
 const FALLBACK_PRESET = "bootstrapped_micro_saas";
 
@@ -131,6 +132,9 @@ export default {
     const { pathname } = new URL(request.url);
     try {
       if (pathname === "/api/health") return json({ ok: true });
+      if (pathname === "/api/methodology") {
+        return json(methodology, 200, { "Cache-Control": "public, max-age=300" });
+      }
       if (pathname === "/api/sources") {
         return json({ ...(await loadSources(env.DB)), generated_at: new Date().toISOString() }, 200, {
           "Cache-Control": "public, max-age=60",
