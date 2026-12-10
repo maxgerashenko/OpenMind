@@ -2,8 +2,8 @@
 // database (node:sqlite stands in for D1) filled with MADE-UP sample data. Nothing here talks
 // to Cloudflare or Google.
 //
-//   node worker/test/dev-server.mjs            # http://localhost:8788, full sample data
-//   SEED=bare node worker/test/dev-server.mjs  # runs and ideas only, no input values (like
+//   node scripts/dev-site.mjs            # http://localhost:8788, full sample data
+//   SEED=bare node scripts/dev-site.mjs  # runs and ideas only, no input values (like
 //                                              # production before the first Canvas-era crawl)
 //
 // Sign-in: open http://localhost:8788/?dev_token=1 once; the page stores a token signed by this
@@ -13,14 +13,14 @@ import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import worker from "../src/index.js";
-import presets from "../src/presets.json" with { type: "json" };
+import worker from "../worker/src/index.js";
+import presets from "../worker/src/presets.json" with { type: "json" };
 
 const PORT = Number(process.env.PORT || 8788);
 const ORIGIN = `http://localhost:${PORT}`;
 const CLIENT = "dev-client.apps.googleusercontent.com";
 const EMAIL = "you@example.com";
-const DOCS = fileURLToPath(new URL("../../docs/", import.meta.url));
+const DOCS = fileURLToPath(new URL("../docs/", import.meta.url));
 
 // ---- a signing key the Worker will accept instead of Google's ----
 const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -134,7 +134,7 @@ function seed(sqlite, bare) {
 }
 
 const sqlite = new DatabaseSync(":memory:");
-sqlite.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf8"));
+sqlite.exec(readFileSync(new URL("../worker/test/schema.sql", import.meta.url), "utf8"));
 seed(sqlite, process.env.SEED === "bare");
 const env = { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: EMAIL, DB: d1(sqlite) };
 
