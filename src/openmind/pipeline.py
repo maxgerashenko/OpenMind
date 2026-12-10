@@ -10,7 +10,7 @@ from openmind.config import Settings, get_settings
 from openmind.discovery import crawl_sources
 from openmind.discovery.base import BaseCrawler
 from openmind.llm import LLMClient, build_llm_client
-from openmind.models import CrawlRequest, DiscoveryRun, SourceType
+from openmind.models import CrawlRequest, DiscoveryRun, SourceType, is_pain_signal
 from openmind.storage.db import Database
 
 
@@ -48,8 +48,11 @@ async def run_discovery_pipeline(
         run.signal_count = len(signals)
         db.save_run(run)
 
+        # Marketplace listings and interviews are saved above but must not be mistaken for
+        # user pain: only community posts are clustered into pain points.
+        pain_signals = [s for s in signals if is_pain_signal(s)]
         pain_points = await extract_pain_points(
-            signals=signals,
+            signals=pain_signals,
             query=request.query,
             llm_client=active_llm,
             max_pain_points=request.max_ideas,
@@ -61,7 +64,7 @@ async def run_discovery_pipeline(
 
         ideas = await synthesize_and_evaluate_ideas(
             pain_points=pain_points,
-            signals=signals,
+            signals=pain_signals,
             query=request.query,
             llm_client=active_llm,
             max_ideas=request.max_ideas,

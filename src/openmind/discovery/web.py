@@ -176,3 +176,30 @@ class RSSFeedCrawler(BaseCrawler):
         if atom_link is not None:
             return atom_link.attrib.get("href", "").strip()
         return ""
+
+
+class PodcastCrawler(RSSFeedCrawler):
+    """Founder-interview podcast feeds (config `rss_urls`); episodes are not pain posts.
+
+    Reuses the RSS parsing but takes its feeds from the source's own config, ignores the
+    pain-point query (episodes rarely match it), and tags signals as interviews so they never
+    feed pain-point extraction.
+    """
+
+    source_type = SourceType.PODCAST
+
+    async def crawl(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        limit: int = 15,
+        **kwargs: object,
+    ) -> list[RawSignal]:
+        config = kwargs.get("config")
+        feeds = config.get("rss_urls", []) if isinstance(config, dict) else []
+        signals = await super().crawl(client, "", limit=limit, rss_urls=feeds)
+        for sig in signals:
+            sig.source = SourceType.PODCAST
+            sig.query = query
+            sig.metadata["signal_kind"] = "interview"
+        return signals

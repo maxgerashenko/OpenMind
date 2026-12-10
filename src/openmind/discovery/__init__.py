@@ -7,8 +7,14 @@ import httpx
 
 from openmind.discovery.base import BaseCrawler
 from openmind.discovery.hackernews import HackerNewsCrawler
+from openmind.discovery.marketplaces import (
+    BusinessesForSaleCrawler,
+    BuyMicroStartupsCrawler,
+    EmpireFlippersCrawler,
+    MicronsCrawler,
+)
 from openmind.discovery.reddit import RedditCrawler
-from openmind.discovery.web import RSSFeedCrawler, WebSearchCrawler
+from openmind.discovery.web import PodcastCrawler, RSSFeedCrawler, WebSearchCrawler
 from openmind.models import CrawlRequest, RawSignal, SourceType
 
 
@@ -19,6 +25,11 @@ def build_crawlers(user_agent: str, timeout: float = 20.0) -> dict[SourceType, B
         SourceType.REDDIT: RedditCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.WEB_SEARCH: WebSearchCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.RSS: RSSFeedCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.PODCAST: PodcastCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.EMPIRE_FLIPPERS: EmpireFlippersCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.BUSINESSES_FOR_SALE: BusinessesForSaleCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.MICRONS: MicronsCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.BUY_MICRO_STARTUPS: BuyMicroStartupsCrawler(user_agent=user_agent, timeout=timeout),
     }
 
 
@@ -64,6 +75,7 @@ async def crawl_sources(
                     limit=request.limit_per_source,
                     subreddits=request.subreddits,
                     rss_urls=request.rss_urls,
+                    config=request.source_config.get(source.value, {}),
                 )
             )
         batches = await asyncio.gather(*tasks, return_exceptions=True)
