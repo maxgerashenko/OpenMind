@@ -67,6 +67,7 @@ class ListingCrawler(BaseCrawler):
             resp.raise_for_status()
         except Exception as exc:
             logger.warning("%s crawl failed: %s", self.source_type.value, exc)
+            self.note_error(exc)
             return []
         return self.parse(resp.text, query)[:limit]
 

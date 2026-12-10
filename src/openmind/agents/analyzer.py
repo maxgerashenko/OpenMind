@@ -67,6 +67,26 @@ B2B_BUDGET_KEYWORDS = {
 }
 
 
+_MONEY_RE = re.compile(
+    r"(?<![\w$])\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kKmM]|bn)\b)?"
+    r"(?:\s?(?:/|per|a)\s?(?:mo|month|yr|year|user|seat|hr|hour|week|day)\b)?"
+)
+
+
+def money_mentions(text: str) -> list[str]:
+    """Dollar amounts written in the text, in order, e.g. ['$40/mo', '$1,200']."""
+    return [re.sub(r"\s+", " ", m.group(0)).strip() for m in _MONEY_RE.finditer(text or "")]
+
+
+# Input -> hypothesis connections that reproduce the heuristic scorer with everything wired
+# the default way. `openmind.flow` stores the editable version in the `flow_edges` table.
+def _on(connections: dict[str, set[str]] | None, criterion_id: str, input_id: str, default: bool = True) -> bool:
+    """Whether the hypothesis formula may read this input."""
+    if connections is None:
+        return default
+    return input_id in connections.get(criterion_id, set())
+
+
 def _clamp_score(value: float, low: float = 1.0, high: float = 10.0) -> float:
     return round(max(low, min(high, float(value))), 1)
 
@@ -219,8 +239,13 @@ async def synthesize_and_evaluate_ideas(
     query: str,
     llm_client: LLMClient | None = None,
     max_ideas: int = 5,
+    connections: dict[str, set[str]] | None = None,
 ) -> list[BusinessIdea]:
-    """Generate concrete business ideas from pain points and score on all criteria."""
+    """Generate concrete business ideas from pain points and score on all criteria.
+
+    `connections` (hypothesis id -> input ids) limits which inputs each heuristic formula may
+    read; None means the default wiring. It has no effect on LLM scoring.
+    """
     if not pain_points:
         return []
 
@@ -294,6 +319,7 @@ async def synthesize_and_evaluate_ideas(
         signals=signals,
         query=query,
         max_ideas=max_ideas,
+        connections=connections,
     )
 
 
@@ -334,8 +360,14 @@ def _heuristic_synthesize_ideas(
     signals: list[RawSignal],
     query: str,
     max_ideas: int = 5,
+    connections: dict[str, set[str]] | None = None,
 ) -> list[BusinessIdea]:
-    """Deterministic fallback idea generator + evidence-grounded criteria scorer."""
+    """Deterministic fallback idea generator + evidence-grounded criteria scorer.
+
+    Every formula reads only the inputs connected to its hypothesis. A disconnected input
+    counts as absent (zero hits, no engagement, no community). With `connections=None` the
+    formulas are exactly the original ones.
+    """
     signals_by_id = {s.id: s for s in signals}
     ideas: list[BusinessIdea] = []
 
@@ -348,27 +380,79 @@ def _heuristic_synthesize_ideas(
 
         b2b_hits = len(tokens & B2B_BUDGET_KEYWORDS)
         pain_hits = len(tokens & PAIN_KEYWORDS)
+
+        def on(criterion_id: str, input_id: str, default: bool = True) -> bool:
+            return _on(connections, criterion_id, input_id, default)
+
+        # Pain: the pain point's severity already blends pain words, upvotes and comments. When
+        # one of those is disconnected, severity is rebuilt from the connected ones only.
+        pain_inputs_on = [on("pain_urgency", i) for i in ("pain_words", "upvotes", "comments")]
+        if all(pain_inputs_on):
+            severity = pp.severity
+        else:
+            severity = 4.5
+            for s in linked_sigs:
+                sig_hits = len(set(re.findall(r"[a-z0-9]+", f"{s.title} {s.body}".lower())) & PAIN_KEYWORDS)
+                bonus = min(
+                    3.5,
+                    (s.engagement_score * 0.03 if pain_inputs_on[1] else 0.0)
+                    + (s.comment_count * 0.05 if pain_inputs_on[2] else 0.0),
+                )
+                severity = max(
+                    severity,
+                    min(9.8, 4.5 + (min(2.5, sig_hits * 0.65) if pain_inputs_on[0] else 0.0) + bonus),
+                )
+        pain_term_hits = pain_hits if pain_inputs_on[0] else 0
+
+        demand_up = on("market_demand", "upvotes")
+        demand_com = on("market_demand", "comments")
         avg_engagement = (
-            sum(s.engagement_score + s.comment_count for s in linked_sigs) / max(1, len(linked_sigs))
+            sum(
+                (s.engagement_score if demand_up else 0) + (s.comment_count if demand_com else 0)
+                for s in linked_sigs
+            )
+            / max(1, len(linked_sigs))
             if linked_sigs
             else 5.0
         )
+        has_money = bool(money_mentions(" ".join(f"{s.title} {s.body}" for s in linked_sigs)))
 
-        pain_score = _clamp_score(max(pp.severity, 5.0 + pain_hits * 0.5))
+        wtp_hits = b2b_hits if on("willingness_to_pay", "budget_words") else 0
+        ttr_hits = b2b_hits if on("time_to_revenue", "budget_words") else 0
+        incumbent_cue = on("competition_moat", "pain_words") and (
+            "legacy" in tokens or "overpriced" in tokens
+        )
+        has_community = on("distribution_access", "community") and any(
+            s.community for s in linked_sigs
+        )
+        enterprise_cue = on("build_feasibility", "budget_words") and "enterprise" in tokens
+        recurring_cue = (on("retention_potential", "budget_words") and "workflow" in tokens) or (
+            on("retention_potential", "pain_words") and "reporting" in tokens
+        )
+
+        pain_score = _clamp_score(max(severity, 5.0 + pain_term_hits * 0.5))
         demand_score = _clamp_score(5.2 + min(4.0, avg_engagement * 0.04))
-        wtp_score = _clamp_score(4.8 + min(4.2, b2b_hits * 0.75))
-        moat_score = _clamp_score(5.5 + (1.2 if "legacy" in tokens or "overpriced" in tokens else 0.3))
-        dist_score = _clamp_score(6.0 + (1.5 if any(s.community for s in linked_sigs) else 0.0))
-        feasibility_score = _clamp_score(7.4 - (0.6 if "enterprise" in tokens else 0.0))
-        ttr_score = _clamp_score(6.6 + (0.8 if b2b_hits >= 2 else 0.0))
-        retention_score = _clamp_score(6.2 + (1.2 if "workflow" in tokens or "reporting" in tokens else 0.2))
+        wtp_score = _clamp_score(
+            4.8
+            + min(4.2, wtp_hits * 0.75)
+            + (0.5 if has_money and on("willingness_to_pay", "money_mentioned", False) else 0.0)
+        )
+        moat_score = _clamp_score(5.5 + (1.2 if incumbent_cue else 0.3))
+        dist_score = _clamp_score(6.0 + (1.5 if has_community else 0.0))
+        feasibility_score = _clamp_score(7.4 - (0.6 if enterprise_cue else 0.0))
+        ttr_score = _clamp_score(
+            6.6
+            + (0.8 if ttr_hits >= 2 else 0.0)
+            + (0.3 if has_money and on("time_to_revenue", "money_mentioned", False) else 0.0)
+        )
+        retention_score = _clamp_score(6.2 + (1.2 if recurring_cue else 0.2))
 
         scores = [
             CriterionScore(
                 criterion_id="pain_urgency",
                 score=pain_score,
                 confidence=0.65,
-                rationale=f"Pain severity estimated at {pain_score}/10 from {pain_hits} urgency cues.",
+                rationale=f"Pain severity estimated at {pain_score}/10 from {pain_term_hits} urgency cues.",
                 evidence=pp.evidence_quotes[:2],
             ),
             CriterionScore(
@@ -382,7 +466,7 @@ def _heuristic_synthesize_ideas(
                 criterion_id="willingness_to_pay",
                 score=wtp_score,
                 confidence=0.6,
-                rationale=f"Detected {b2b_hits} commercial/budget signals in source text.",
+                rationale=f"Detected {wtp_hits} commercial/budget signals in source text.",
                 evidence=pp.existing_workarounds[:2],
             ),
             CriterionScore(

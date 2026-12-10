@@ -1,7 +1,7 @@
 """SQLite persistence layer for runs, crawled signals, pain points, ideas, and presets."""
 
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -26,11 +26,117 @@ from openmind.sources import (
     SETTINGS_SEED_SQL,
     Source,
 )
+from openmind.flow import (
+    FLOW_EDGE_SEED_SQL,
+    FLOW_SCHEMA_SQL,
+    compute_idea_inputs,
+    compute_signal_inputs,
+    connections_from_edges,
+    flow_edge_seed_rows,
+)
 from openmind.storage.d1 import D1Connection, D1Error
 from openmind.presets import BUILTIN_PRESETS, BUILTIN_PRESETS_BY_ID, evaluate_idea_with_preset
 
 
 logger = logging.getLogger(__name__)
+
+BASE_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY,
+    query TEXT NOT NULL,
+    sources_json TEXT NOT NULL,
+    preset_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    llm_provider TEXT NOT NULL,
+    signal_count INTEGER NOT NULL DEFAULT 0,
+    pain_point_count INTEGER NOT NULL DEFAULT 0,
+    idea_count INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS signals (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    url TEXT NOT NULL,
+    author TEXT NOT NULL,
+    community TEXT NOT NULL,
+    engagement_score INTEGER NOT NULL,
+    comment_count INTEGER NOT NULL,
+    published_at TEXT,
+    crawled_at TEXT NOT NULL,
+    query TEXT NOT NULL,
+    metadata_json TEXT NOT NULL,
+    UNIQUE(run_id, source, external_id)
+);
+
+CREATE TABLE IF NOT EXISTS pain_points (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    target_persona TEXT NOT NULL,
+    severity REAL NOT NULL,
+    frequency_signal TEXT NOT NULL,
+    existing_workarounds_json TEXT NOT NULL,
+    evidence_quotes_json TEXT NOT NULL,
+    signal_ids_json TEXT NOT NULL,
+    source_urls_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ideas (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    pain_point_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    one_liner TEXT NOT NULL,
+    problem_statement TEXT NOT NULL,
+    target_icp TEXT NOT NULL,
+    solution_concept TEXT NOT NULL,
+    monetization_model TEXT NOT NULL,
+    distribution_wedge TEXT NOT NULL,
+    mvp_scope TEXT NOT NULL,
+    assumptions_json TEXT NOT NULL,
+    experiments_json TEXT NOT NULL,
+    kill_criteria_json TEXT NOT NULL,
+    tags_json TEXT NOT NULL,
+    criterion_scores_json TEXT NOT NULL,
+    source_urls_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS presets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    target_builder TEXT NOT NULL,
+    weights_json TEXT NOT NULL,
+    min_criterion_scores_json TEXT NOT NULL,
+    min_selected_score REAL NOT NULL,
+    min_validate_score REAL NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sources (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
 
 
 class Database:
@@ -83,110 +189,16 @@ class Database:
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS runs (
-                    id TEXT PRIMARY KEY,
-                    query TEXT NOT NULL,
-                    sources_json TEXT NOT NULL,
-                    preset_id TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    llm_provider TEXT NOT NULL,
-                    signal_count INTEGER NOT NULL DEFAULT 0,
-                    pain_point_count INTEGER NOT NULL DEFAULT 0,
-                    idea_count INTEGER NOT NULL DEFAULT 0,
-                    error TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL,
-                    completed_at TEXT
-                );
-
-                CREATE TABLE IF NOT EXISTS signals (
-                    id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-                    source TEXT NOT NULL,
-                    external_id TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    body TEXT NOT NULL,
-                    url TEXT NOT NULL,
-                    author TEXT NOT NULL,
-                    community TEXT NOT NULL,
-                    engagement_score INTEGER NOT NULL,
-                    comment_count INTEGER NOT NULL,
-                    published_at TEXT,
-                    crawled_at TEXT NOT NULL,
-                    query TEXT NOT NULL,
-                    metadata_json TEXT NOT NULL,
-                    UNIQUE(run_id, source, external_id)
-                );
-
-                CREATE TABLE IF NOT EXISTS pain_points (
-                    id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-                    title TEXT NOT NULL,
-                    summary TEXT NOT NULL,
-                    target_persona TEXT NOT NULL,
-                    severity REAL NOT NULL,
-                    frequency_signal TEXT NOT NULL,
-                    existing_workarounds_json TEXT NOT NULL,
-                    evidence_quotes_json TEXT NOT NULL,
-                    signal_ids_json TEXT NOT NULL,
-                    source_urls_json TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS ideas (
-                    id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-                    pain_point_id TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    one_liner TEXT NOT NULL,
-                    problem_statement TEXT NOT NULL,
-                    target_icp TEXT NOT NULL,
-                    solution_concept TEXT NOT NULL,
-                    monetization_model TEXT NOT NULL,
-                    distribution_wedge TEXT NOT NULL,
-                    mvp_scope TEXT NOT NULL,
-                    assumptions_json TEXT NOT NULL,
-                    experiments_json TEXT NOT NULL,
-                    kill_criteria_json TEXT NOT NULL,
-                    tags_json TEXT NOT NULL,
-                    criterion_scores_json TEXT NOT NULL,
-                    source_urls_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS presets (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    description TEXT NOT NULL,
-                    target_builder TEXT NOT NULL,
-                    weights_json TEXT NOT NULL,
-                    min_criterion_scores_json TEXT NOT NULL,
-                    min_selected_score REAL NOT NULL,
-                    min_validate_score REAL NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS sources (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    description TEXT NOT NULL DEFAULT '',
-                    url TEXT NOT NULL DEFAULT '',
-                    enabled INTEGER NOT NULL DEFAULT 1,
-                    config_json TEXT NOT NULL DEFAULT '{}',
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS settings (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                );
-                """
-            )
+            conn.executescript(BASE_SCHEMA_SQL)
+            # Canvas flow tables (additive: new tables only, existing ones are untouched).
+            conn.executescript(FLOW_SCHEMA_SQL)
             for row in SETTINGS_SEED_ROWS:
                 conn.execute(SETTINGS_SEED_SQL, row)
             # Idempotent seed: never overwrites rows that were edited in the table.
             for row in SEED_ROWS:
                 conn.execute(SEED_SQL, row)
+            # One batch (one round trip on D1); OR IGNORE keeps connections edited in the app.
+            conn.executemany(FLOW_EDGE_SEED_SQL, flow_edge_seed_rows())
 
     def list_sources(self, enabled_only: bool = False) -> list[Source]:
         sql = "SELECT * FROM sources"
@@ -220,6 +232,133 @@ class Database:
     def get_crawl_query(self) -> str:
         """The stored crawl query (settings table); falls back to the seed default."""
         return (self.get_setting(CRAWL_QUERY_KEY) or "").strip() or DEFAULT_CRAWL_QUERY
+
+    # ---- Canvas flow: connections, input values, per-source crawl outcome ----
+
+    def list_flow_edges(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT from_type, from_id, to_type, to_id, active, origin, updated_at, updated_by "
+                "FROM flow_edges ORDER BY from_type, from_id, to_type, to_id"
+            ).fetchall()
+        return [{**dict(r), "active": bool(r["active"])} for r in rows]
+
+    def set_flow_edge(
+        self, from_type: str, from_id: str, to_type: str, to_id: str,
+        active: bool, updated_by: str = "",
+    ) -> None:
+        """Connect (active) or disconnect an edge. Rows are never deleted, so the seed cannot
+        bring a removed connection back."""
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at, updated_by) "
+                "VALUES (?, ?, ?, ?, ?, 'user', ?, ?) "
+                "ON CONFLICT(from_type, from_id, to_type, to_id) DO UPDATE SET "
+                "active = excluded.active, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                (from_type, from_id, to_type, to_id, 1 if active else 0,
+                 datetime.now(timezone.utc).isoformat(), updated_by),
+            )
+
+    def get_hypothesis_connections(self) -> dict[str, set[str]]:
+        """Hypothesis id -> inputs its heuristic formula may read right now."""
+        return connections_from_edges(self.list_flow_edges())
+
+    def _insert_many(self, sql: str, rows: list[tuple[Any, ...]]) -> int:
+        if not rows:
+            return 0
+        with self._connect() as conn:
+            if self._d1:
+                return conn.executemany(sql, rows)
+            return sum(conn.execute(sql, row).rowcount for row in rows)
+
+    def save_signal_inputs(self, run_id: str, signals: list[RawSignal]) -> int:
+        """Compute and store every input each signal carries. Safe to repeat."""
+        rows = [
+            (sig.id, run_id, sig.source.value, input_id, num, text)
+            for sig in signals
+            for input_id, num, text in compute_signal_inputs(sig)
+        ]
+        return self._insert_many(
+            "INSERT OR REPLACE INTO signal_inputs (signal_id, run_id, source, input_id, value_num, value_text) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+
+    def save_idea_inputs(
+        self, run_id: str, ideas: list[BusinessIdea],
+        pain_points: list[PainPoint], signals: list[RawSignal],
+    ) -> int:
+        """Store the input values behind each idea (its pain point plus linked posts)."""
+        pp_by_id = {pp.id: pp for pp in pain_points}
+        sig_by_id = {s.id: s for s in signals}
+        rows: list[tuple[Any, ...]] = []
+        for idea in ideas:
+            pp = pp_by_id.get(idea.pain_point_id)
+            if pp is None:
+                continue
+            linked = [sig_by_id[sid] for sid in pp.signal_ids if sid in sig_by_id]
+            rows += [(idea.id, run_id, input_id, num, text) for input_id, num, text in compute_idea_inputs(pp, linked)]
+        return self._insert_many(
+            "INSERT OR REPLACE INTO idea_inputs (idea_id, run_id, input_id, value_num, value_text) "
+            "VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+
+    def get_signal_inputs(self, run_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM signal_inputs WHERE run_id = ? ORDER BY signal_id, input_id", (run_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_idea_inputs(self, idea_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM idea_inputs WHERE idea_id = ? ORDER BY input_id", (idea_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_run_sources(self, run_id: str, report: list[dict[str, Any]]) -> None:
+        self._insert_many(
+            "INSERT OR REPLACE INTO run_sources (run_id, source_id, status, signal_count, error) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(run_id, r["source_id"], r["status"], r["signal_count"], r["error"]) for r in report],
+        )
+
+    def get_run_sources(self, run_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM run_sources WHERE run_id = ? ORDER BY source_id", (run_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_run_flow(self, run_id: str, scoring_mode: str, connections: dict[str, set[str]]) -> None:
+        """Snapshot of the wiring a run was scored with."""
+        payload = json.dumps({k: sorted(v) for k, v in sorted(connections.items())})
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO run_flow (run_id, scoring_mode, connections_json) VALUES (?, ?, ?)",
+                (run_id, scoring_mode, payload),
+            )
+
+    def backfill_inputs(self) -> dict[str, int]:
+        """Compute inputs for runs saved before the flow tables existed. Idempotent."""
+        with self._connect() as conn:
+            run_ids = [
+                r["id"] for r in conn.execute(
+                    "SELECT id FROM runs WHERE id NOT IN (SELECT DISTINCT run_id FROM signal_inputs) "
+                    "AND id IN (SELECT DISTINCT run_id FROM signals)"
+                ).fetchall()
+            ]
+        done = {"runs": 0, "signal_inputs": 0, "idea_inputs": 0}
+        for run_id in run_ids:
+            signals = self.get_signals(run_id)
+            done["signal_inputs"] += self.save_signal_inputs(run_id, signals)
+            done["idea_inputs"] += self.save_idea_inputs(
+                run_id, self.get_ideas(run_id), self.get_pain_points(run_id), signals
+            )
+            done["runs"] += 1
+        return done
 
     def save_run(self, run: DiscoveryRun) -> None:
         with self._connect() as conn:

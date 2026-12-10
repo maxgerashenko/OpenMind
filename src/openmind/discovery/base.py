@@ -27,6 +27,12 @@ class BaseCrawler(ABC):
     def __init__(self, user_agent: str, timeout: float = 20.0) -> None:
         self.user_agent = user_agent
         self.timeout = timeout
+        # Fetch problems from the latest crawl (HTTP 403, timeouts, ...). Crawlers keep going
+        # after a failure, so this is how a failed source gets reported instead of hidden.
+        self.errors: list[str] = []
+
+    def note_error(self, exc: object) -> None:
+        self.errors.append(str(exc)[:300] or exc.__class__.__name__)
 
     def _headers(self) -> dict[str, str]:
         return {"User-Agent": self.user_agent, "Accept": "application/json, text/html"}

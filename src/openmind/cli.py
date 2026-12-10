@@ -65,6 +65,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sub.add_parser("sources", help="List crawl sources stored in the database")
+    sub.add_parser(
+        "backfill-inputs",
+        help="Compute input values for runs saved before the Canvas flow tables existed",
+    )
 
     sub.add_parser("criteria", help="Print all analytical criteria definitions")
     sub.add_parser("presets", help="List built-in and saved selection presets")
@@ -106,6 +110,14 @@ def main(argv: list[str] | None = None) -> int:
         for src in db.list_sources():
             n = stats.get(src.id, {}).get("signals", 0)
             print(f"[{src.id}] {src.name} ({'enabled' if src.enabled else 'disabled'}) signals={n}")
+        return 0
+
+    if args.command == "backfill-inputs":
+        done = db.backfill_inputs()
+        print(
+            f"Backfilled {done['runs']} run(s): {done['signal_inputs']} signal inputs, "
+            f"{done['idea_inputs']} idea inputs ({db.backend})."
+        )
         return 0
 
     if args.command == "export-csv":

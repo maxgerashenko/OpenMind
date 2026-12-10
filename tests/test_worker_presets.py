@@ -33,3 +33,13 @@ def test_heuristic_inputs_cover_every_criterion():
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
     assert set(gen.HEURISTIC_INPUTS) == {c.id for c in ANALYTICAL_CRITERIA}
+
+
+def test_flow_outputs_are_in_sync():
+    spec = importlib.util.spec_from_file_location("gen", ROOT / "scripts" / "gen_worker_presets.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    hint = "Run `uv run python scripts/gen_worker_presets.py` to refresh "
+    assert json.loads(gen.FLOW_OUT.read_text()) == json.loads(json.dumps(gen.build_flow())), hint + str(gen.FLOW_OUT)
+    for path, builder in gen.TEXT_OUTS.items():
+        assert path.read_text() == builder(), hint + str(path)

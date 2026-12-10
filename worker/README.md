@@ -23,3 +23,7 @@ The site uses Google Identity Services; the Worker (`src/auth.js`) verifies the 
 - `ALLOWED_EMAILS`: comma-separated Google emails allowed to edit.
 
 Set them in Cloudflare dashboard, Workers, openmind-api, Settings, Variables and Secrets, or via the Cloudflare MCP. Without them every write returns 401.
+
+## Canvas flow API
+
+`GET /api/flow`, `/api/boards`, `/api/results`, `/api/stats`, `/api/signals`, `/api/ideas/:id` and the writes `POST|DELETE /api/connections`, `POST /api/boards`, `PATCH|DELETE /api/boards/:id` serve the Canvas view (Sources -> Raw signals -> Inputs -> Hypotheses -> Boards). Same lock as everything else: a Google ID token from an allowed email. The contract and the data model are in [FLOW_API.md](FLOW_API.md). The tables come from `migrations/0002_flow_canvas.sql` (generated, additive, safe to re-run); `Database` also creates them on start.

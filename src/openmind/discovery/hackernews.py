@@ -52,6 +52,7 @@ class HackerNewsCrawler(BaseCrawler):
                 payload = resp.json()
             except Exception as exc:
                 logger.warning("Hacker News crawl failed for %s: %s", params, exc)
+                self.note_error(exc)
                 continue
 
             for hit in payload.get("hits", []):
