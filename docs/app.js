@@ -52,6 +52,30 @@ const canEdit = () => state.auth === "in";
 function loadPos() { try { return JSON.parse(localStorage.getItem("om_canvas_pos")) || {}; } catch { return {}; } }
 function savePos() { try { localStorage.setItem("om_canvas_pos", JSON.stringify(state.pos)); } catch { /* private mode */ } }
 function toast(msg, undo) { state.toast = msg; state.undo = undo || null; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { state.toast = null; state.undo = null; render(); }, undo ? 8000 : 4200); }
+/* ---------- routes: every page has its own # address ---------- */
+// #/flow[/type/id]  #/sources[/id]  #/inputs[/id]  #/hypotheses  #/boards[/boardId[/idea/ideaId]]  #/saved  #/stats
+const ROUTE_OF = { hyps: "hypotheses" }, VIEW_OF = { hypotheses: "hyps" };
+function toHash() {
+  const e = encodeURIComponent, sel = state.sel, v = state.view;
+  if (v === "flow" && sel?.type === "sources") return "#/sources/" + e(sel.id);
+  if (v === "flow" && sel?.type === "dataset") return "#/inputs/" + e(sel.id);
+  if (v === "boards") return "#/boards" + (state.board ? "/" + e(state.board) : "") + (sel?.type === "idea" ? "/idea/" + e(sel.id) : "");
+  return "#/" + (ROUTE_OF[v] || v) + (sel ? "/" + e(sel.type) + "/" + e(sel.id) : "");
+}
+function applyHash() {
+  const seg = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  if (!seg.length) return;
+  const [r, a, b, c] = seg;
+  state.selEdge = null; state.sel = null;
+  if (r === "sources" || r === "inputs") { state.view = "flow"; state.sel = { type: r === "sources" ? "sources" : "dataset", id: a || flow?.dataset.id || "signals" }; }
+  else if (r === "boards") { state.view = "boards"; if (a) state.board = a; if (b === "idea" && c) state.sel = { type: "idea", id: c }; }
+  else if (["flow", "hypotheses", "saved", "stats"].includes(r)) { state.view = VIEW_OF[r] || r; if (a && b) state.sel = { type: a, id: b }; }
+}
+function syncHash() {
+  const hash = toHash();
+  if (hash !== location.hash) history.pushState(null, "", hash);
+}
+addEventListener("hashchange", () => { applyHash(); render(); });
 function select(type, id) { state.selEdge = null; state.confirm = null; state.scrollSel = true; state.sel = { type, id }; render(); }
 
 /* ---------- API ---------- */
@@ -523,7 +547,7 @@ function BoardPane(id, head) {
   };
   return h("aside", { class: "pane" }, head("Board", b.name), h("p", { class: "sub" }, b.description),
     h("p", { class: "sub" }, (saved.is_builtin ? "Built-in board, read-only. Changes are saved as a custom copy." : "Custom board.") + (b.target_builder ? " For: " + b.target_builder + "." : "")),
-    h("div", { class: "pact" }, h("button", { class: "btn", onclick: () => { state.board = id; state.view = "results"; state.sel = null; render(); } }, "Open results"),
+    h("div", { class: "pact" }, h("button", { class: "btn", onclick: () => { state.board = id; state.view = "boards"; state.sel = null; render(); } }, "Show ranked ideas"),
       h("button", { class: "btn ghost", onclick: () => { delete state.drafts[id]; toast(b.name + " reset to its saved weights."); } }, "Reset weights")),
     h("p", { class: "warn", id: "dirty", hidden: !dirty }, "Unsaved changes. The ranking below is a preview."),
     h("h3", {}, "Hypothesis weights"), h("p", { class: "sub" }, "Drag to rebalance. Weights always add up to 100%."),
@@ -653,7 +677,7 @@ function ResultsTable(res) {
 function Results() {
   use("/api/social");
   const b = board(), c = use(`/api/results?board=${encodeURIComponent(b.id)}&run=${encodeURIComponent(state.run)}`), res = c.value;
-  const top = h("div", { class: "phrow" }, h("div", {}, h("h1", {}, "Board results"), h("p", { class: "sub" }, "Ideas ranked by the board you pick. Click an idea to see where its score comes from.")),
+  const top = h("div", { class: "phrow" }, h("div", {}, h("h1", {}, "Boards"), h("p", { class: "sub" }, "Ideas ranked by the board you pick. Click an idea to see where its score comes from.")),
     h("button", { class: "btn ghost", onclick: () => { state.view = "flow"; select("board", b.id); } }, "Rebalance this board"));
   if (!res) return h("div", { class: "page" }, top, BoardTabs(), Loading(c));
   const t = tally(resultRows(res).all), runs = [...res.score_by_run].reverse();
@@ -692,7 +716,7 @@ function Stats() {
           h("td", { class: "sub" }, !r.sources.length ? "not recorded for this run" : bad.length ? bad.map(x => `${source(x.source_id)?.name || x.source_id}: ${RUN_STATUS[x.status] || x.status}${x.error ? " (" + x.error + ")" : ""}`).join("; ") : "none")); }))) : h("p", { class: "sub pad" }, "No crawl has run yet.")),
       h("div", { class: "tile wide" }, h("h3", {}, "Same ideas, different boards (latest run)"), st.ideas_across_boards.length ? h("table", { class: "rank cmp" },
         h("thead", {}, h("tr", {}, h("th", {}, "Idea"), st.boards.map(x => h("th", { class: "num", title: x.name }, bname(x))))),
-        h("tbody", {}, st.ideas_across_boards.map(i => h("tr", { onclick: () => { state.view = "results"; select("idea", i.idea_id); } }, h("td", {}, i.title), st.boards.map(x => { const e = i.boards[x.id]; return h("td", { class: "num" }, e ? [h("span", { class: "vi " + e.verdict, title: VERD[e.verdict] }, ICON[e.verdict]), " ", fx(e.score)] : "–"); }))))) : h("p", { class: "sub pad" }, "No ideas yet."))));
+        h("tbody", {}, st.ideas_across_boards.map(i => h("tr", { onclick: () => { state.view = "boards"; select("idea", i.idea_id); } }, h("td", {}, i.title), st.boards.map(x => { const e = i.boards[x.id]; return h("td", { class: "num" }, e ? [h("span", { class: "vi " + e.verdict, title: VERD[e.verdict] }, ICON[e.verdict]), " ", fx(e.score)] : "–"); }))))) : h("p", { class: "sub pad" }, "No ideas yet."))));
 }
 function Hypotheses() {
   const m = use("/api/methodology").value, look = Object.fromEntries((m?.criteria || []).map(c => [c.id, c.evidence_signals || []]));
@@ -912,7 +936,7 @@ function UnsaveDialog() {
       h("h3", {}, `Remove your bookmark on “${c.title}”?`),
       others.length
         ? h("p", {}, `${names(others)} also ${others.length > 1 ? "saved" : "saved"} this idea, so it stays on the Saved page as “Saved by ${names(others)}”. Only your note, labels and links are removed. The idea is never deleted.`)
-        : h("p", {}, "Nobody else saved this idea, so it leaves the Saved page. It stays in Results. Your note, labels and links are removed."),
+        : h("p", {}, "Nobody else saved this idea, so it leaves the Saved page. It stays on Boards. Your note, labels and links are removed."),
       h("p", { class: "fine" }, "You can undo this right after."),
       h("div", { class: "dlga" }, h("button", { class: "btn ghost", onclick: close }, "Keep bookmark"), h("button", { class: "btn danger solid", onclick: doUnsave }, "Remove my bookmark"))));
 }
@@ -1049,14 +1073,14 @@ function SavedPage() {
   return h("div", { class: "page" }, top,
     h("p", { class: "sub" }, others.length ? `Ideas you and ${others.map(u => u.name).join(", ")} bookmarked. Each of you keeps your own note, labels and links, and can read the other’s.` : "Ideas you bookmarked. Each person who saves one keeps their own note, labels and links."),
     NameEditor(S),
-    h("p", { class: "rule" }, icon("info", false, 16), h("span", {}, h("b", {}, "Bookmarks are personal. "), "Removing yours never removes anyone else’s. An idea stays on this page while at least one person has it saved, and it is never deleted from Results.")),
+    h("p", { class: "rule" }, icon("info", false, 16), h("span", {}, h("b", {}, "Bookmarks are personal. "), "Removing yours never removes anyone else’s. An idea stays on this page while at least one person has it saved, and it is never deleted from Boards.")),
     h("div", { class: "sbar" },
       h("fieldset", { class: "fgrp" }, h("legend", {}, "Show"), h("div", { class: "fpills" }, F.map(([k, l]) => Pill(l, state.sFilter === k, go(() => { state.sFilter = k; }), k === "liked" ? icon("like", state.sFilter === k, 12) : null, sets[k].length)))),
       h("fieldset", { class: "fgrp" }, h("legend", {}, "Sort"), h("div", { class: "seg" }, [["recent", "Most recent"], ["score", "Highest score"]].map(([k, l]) => h("button", { class: state.sSort === k ? "on" : "", "aria-pressed": String(state.sSort === k), onclick: go(() => { state.sSort = k; }) }, l))))),
     list.length ? [h("p", { class: "count" }, `${list.length} idea${list.length === 1 ? "" : "s"} · scores from ${b.name}`), h("ul", { class: "scards" }, list.map(r => SavedCard(r, rk(r), S)))]
       : h("div", { class: "empty dashed" }, h("span", { class: "eico" }, icon("saved", false)), h("p", {}, h("b", {}, all.length ? "Nothing matches this filter" : "No saved ideas yet")),
-        h("p", {}, all.length ? "Pick another filter above." : "Save an idea from Results with the bookmark button. It will show up here with who saved it, and you can add a note, labels and links."),
-        h("button", { class: "btn", onclick: () => { if (all.length) { state.sFilter = "all"; } else state.view = "results"; render(); } }, all.length ? "Show all saved" : "Go to Results")));
+        h("p", {}, all.length ? "Pick another filter above." : "Save an idea from Boards with the bookmark button. It will show up here with who saved it, and you can add a note, labels and links."),
+        h("button", { class: "btn", onclick: () => { if (all.length) { state.sFilter = "all"; } else state.view = "boards"; render(); } }, all.length ? "Show all saved" : "Go to Boards")));
 }
 
 /* ---------- shell ---------- */
@@ -1066,11 +1090,11 @@ const IC = {
   sources: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
   data: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
   hyps: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
-  results: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',
+  boards: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
   saved: SIC.saved,
 };
-const MENU = [["flow", "Flow", null], ["sources", "Sources", "sources"], ["data", "Inputs", "dataset"], ["hyps", "Hypotheses", null], ["results", "Results", null], ["saved", "Saved", null], ["stats", "Stats", null]];
+const MENU = [["flow", "Flow", null], ["sources", "Sources", "sources"], ["data", "Inputs", "dataset"], ["hyps", "Hypotheses", null], ["boards", "Boards", null], ["saved", "Saved", null], ["stats", "Stats", null]];
 const savedCount = () => { const S = soc(); return S ? Object.values(S.ideas).filter(x => x.saved.length).length : 0; };
 function Menu() {
   use("/api/social");
@@ -1104,8 +1128,9 @@ function render() {
       : h("p", { class: "sub" }, "Loading the flow…"))));
     return;
   }
+  syncHash();
   const pane = Pane();
-  const main = h("main", { class: "main" }, state.view === "flow" ? [Consts(), FlowNotice(), Canvas()] : state.view === "results" ? Results() : state.view === "saved" ? SavedPage() : state.view === "stats" ? Stats() : Hypotheses());
+  const main = h("main", { class: "main" }, state.view === "flow" ? [Consts(), FlowNotice(), Canvas()] : state.view === "boards" ? Results() : state.view === "saved" ? SavedPage() : state.view === "stats" ? Stats() : Hypotheses());
   root.replaceChildren(h("div", { class: "app" + (pane ? " haspane" : "") }, Menu(), main, pane));
   if (state.lastView === state.view) { main.scrollTop = ms; main.scrollLeft = ml; }
   state.lastView = state.view;
@@ -1169,4 +1194,5 @@ function initAuth() {
   document.head.append(tag);
   refreshAuth();
 }
+applyHash();
 initAuth();
