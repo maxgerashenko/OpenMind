@@ -60,6 +60,7 @@ async def run_discovery_pipeline(
             request=request,
             user_agent=cfg.user_agent,
             timeout=cfg.request_timeout,
+            request_delay=cfg.request_delay,
             crawlers=crawlers,
             reddit_client_id=cfg.reddit_client_id,
             reddit_client_secret=cfg.reddit_client_secret,

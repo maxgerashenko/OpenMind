@@ -5,7 +5,7 @@ from collections.abc import Iterable
 
 import httpx
 
-from openmind.discovery.base import BaseCrawler
+from openmind.discovery.base import BaseCrawler, PoliteClient
 from openmind.discovery.hackernews import HackerNewsCrawler
 from openmind.discovery.marketplaces import (
     BusinessesForSaleCrawler,
@@ -72,6 +72,7 @@ async def crawl_sources_with_report(
     reddit_client_id: str = "",
     reddit_client_secret: str = "",
     reddit_user_agent: str = "",
+    request_delay: float = 1.0,
 ) -> tuple[list[RawSignal], list[dict[str, object]]]:
     """Crawl all requested sources; return deduplicated signals plus a per-source outcome.
 
@@ -87,7 +88,7 @@ async def crawl_sources_with_report(
     )
 
     used: list[tuple[SourceType, BaseCrawler]] = []
-    async with httpx.AsyncClient() as client:
+    async with PoliteClient(delay=request_delay) as client:
         tasks = []
         for source in request.sources:
             crawler = active_crawlers.get(source)
