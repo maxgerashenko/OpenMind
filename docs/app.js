@@ -1000,10 +1000,12 @@ function LinkList(links, onRemove) {
 function SavedCard(r, rk, S) {
   const { saved, liked } = socFor(r.idea_id), mine = saved.some(x => x.user === S.me.id);
   const flag = saved.length > 1 ? "Saved by both" : mine ? "Saved by you" : "Saved by " + names(saved);
-  return h("li", { class: "scard" },
+  const open = () => select("idea", r.idea_id);
+  return h("li", { class: "scard" + (state.sel?.type === "idea" && state.sel.id === r.idea_id ? " on" : ""),
+    onclick: e => { if (!e.target.closest("button, a, input, textarea, select, label, form, .ucol")) open(); } },
     h("div", { class: "sc-h" },
       h("div", {}, h("div", { class: "sc-flags" }, h("span", { class: "pill " + (mine ? "saved" : "other") }, icon("saved", mine, 12), flag), Verdict(r.verdict)),
-        h("h2", {}, h("button", { onclick: () => { state.view = "results"; select("idea", r.idea_id); } }, r.title)), r.one_liner ? h("p", { class: "sub" }, r.one_liner) : null),
+        h("h2", {}, h("button", { "aria-label": r.title + ", open all details", onclick: open }, r.title)), r.one_liner ? h("p", { class: "sub" }, r.one_liner) : null),
       h("div", { class: "big" }, h("b", {}, fx(r.score)), h("small", {}, "of 100"), h("small", {}, `Rank ${rk.rank} of ${rk.of}`))),
     h("div", { class: "sc-meta" }, h("span", { class: "const" }, h("span", {}, "Board"), board().name), h("span", { class: "const" }, h("span", {}, "Crawl run"), fmtDate(r.run_created_at)),
       r.target_icp ? h("span", { class: "const" }, h("span", {}, "For"), r.target_icp) : null, (r.tags || []).map(t => h("span", { class: "tag" }, t))),
