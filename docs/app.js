@@ -673,16 +673,18 @@ function ResultsTable(res) {
   if (!rows.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas match"), h("p", {}, "Clear the filters to see all ideas."), h("button", { class: "btn", onclick: () => { state.q = ""; state.verdict = ""; clearSocialFilters(); render(); } }, "Clear filters"));
   const open = id => select("idea", id), on = r => state.sel?.type === "idea" && state.sel.id === r.idea_id;
   const keyOpen = r => e => { if (e.key === "Enter" && e.target === e.currentTarget) open(r.idea_id); };
-  // Two rows per idea: name, verdict and score on the first; the hypothesis scores on the second. The description lives in the side pane.
+  // Three rows per idea: title, a small description line, then the hypothesis numbers under their column headings.
+  const n = C.length;
   return h("table", { class: "rank two", id: "rows" },
-    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Idea"), h("th", {}, "Saved by"), h("th", {}, "Verdict"), h("th", { class: "num" }, "Score"), h("th", {}, h("span", { class: "sr" }, "Save and like")))),
+    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Idea"), C.map(k => h("th", { class: "num", title: hyp(k).name }, short(k))), h("th", {}, "Verdict"), h("th", { class: "num" }, "Score"), h("th", {}, h("span", { class: "sr" }, "Save and like")))),
     rows.map(r => h("tbody", { class: "idea" + (on(r) ? " on" : "") },
       h("tr", { class: "r1", tabindex: 0, onclick: () => open(r.idea_id), onkeydown: keyOpen(r) },
-        h("td", { class: "rk" }, r.rank), h("td", {}, h("b", {}, r.title), state.run === "all" ? h("div", { class: "sub" }, fmtDate(r.run_created_at)) : null),
-        h("td", {}, soc() ? AvStack(socFor(r.idea_id).saved) : null),
+        h("td", { class: "rk" }, r.rank), h("td", { colspan: n + 1 }, h("b", {}, r.title), soc() ? [" ", AvStack(socFor(r.idea_id).saved)] : null, state.run === "all" ? h("span", { class: "sub" }, " · " + fmtDate(r.run_created_at)) : null),
         h("td", {}, Verdict(r.verdict)), h("td", { class: "num" }, h("b", { class: "score" }, fx(r.score))), RowActions(r.idea_id, r.title)),
-      h("tr", { class: "r2", onclick: () => open(r.idea_id) },
-        h("td", {}), h("td", { colspan: 5 }, h("div", { class: "hrate" }, C.map(k => h("span", { class: "hc heat" + (r.failed.some(f => f.id === k) ? " fail" : ""), title: hyp(k).name, style: `--v:${Math.max(0, ((r.scores[k] ?? 5) - 3) / 7)}` }, h("small", {}, short(k)), fx(r.scores[k])))))))));
+      h("tr", { class: "r2", onclick: () => open(r.idea_id) }, h("td", {}), h("td", { colspan: n + 4, class: "subt" }, r.one_liner || r.target_icp || "")),
+      h("tr", { class: "r3", onclick: () => open(r.idea_id) }, h("td", {}), h("td", {}),
+        C.map(k => h("td", { class: "num heat" + (r.failed.some(f => f.id === k) ? " fail" : ""), style: `--v:${Math.max(0, ((r.scores[k] ?? 5) - 3) / 7)}` }, fx(r.scores[k]))),
+        h("td", { colspan: 3 })))));
 }
 function Results() {
   use("/api/social");
