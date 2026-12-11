@@ -368,6 +368,7 @@ class Database:
     def save_idea_matches(
         self, run_id: str, ideas: list[BusinessIdea], pain_points: list[PainPoint],
         pain_signals: list[RawSignal], listings: list[RawSignal], query: str = "",
+        promo_signals: list[RawSignal] | None = None,
     ) -> dict[str, int]:
         """Link each idea to real apps (launch posts, for-sale listings) and record that it was checked."""
         pp_by_id = {pp.id: pp for pp in pain_points}
@@ -378,7 +379,7 @@ class Database:
         for idea in ideas:
             pp = pp_by_id.get(idea.pain_point_id)
             linked = [sig_by_id[sid] for sid in (pp.signal_ids if pp else []) if sid in sig_by_id]
-            found = match_idea(idea, pp, linked, listings, query)
+            found = match_idea(idea, pp, linked, listings, query, promo_signals or [])
             check_rows.append((idea.id, run_id, MATCH_VERSION, len(listings), len(found), now))
             match_rows += [
                 (idea.id, run_id, m["signal_id"], m["kind"], m["app_name"], m["app_url"], m["source"],
@@ -427,6 +428,7 @@ class Database:
                 run_id, self.get_ideas(run_id), self.get_pain_points(run_id),
                 [s for s in signals if is_pain_signal(s)], [s for s in signals if not is_pain_signal(s) and s.metadata.get("signal_kind") == "listing"],
                 run.query if run else "",
+                promo_signals=[s for s in signals if s.metadata.get("signal_kind") == "promo"],
             )
             done["runs"] += 1
             done["ideas"] += res["ideas"]
@@ -477,6 +479,16 @@ class Database:
                 "SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [self._row_to_run(r) for r in rows]
+
+    def seen_post_keys(self, exclude_run_id: str = "") -> set[tuple[str, str]]:
+        """(source, external_id) of every community post saved by an earlier run."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT source, external_id FROM signals WHERE run_id != ? "
+                "AND source IN ('hackernews', 'reddit', 'web', 'rss')",
+                (exclude_run_id,),
+            ).fetchall()
+        return {(r["source"], r["external_id"]) for r in rows}
 
     def save_signals(self, run_id: str, signals: list[RawSignal]) -> int:
         if not signals:
