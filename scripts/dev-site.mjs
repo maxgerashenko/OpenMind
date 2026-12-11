@@ -6,7 +6,7 @@
 //   SEED=bare node scripts/dev-site.mjs  # runs and ideas only, no input values (like
 //                                              # production before the first Canvas-era crawl)
 //
-// Sign-in: open http://localhost:8788/?dev_token=1 once; the page stores a token signed by this
+// Sign-in: open http://localhost:8788/?dev_token=1 once (?dev_token=friend signs in as a second editor, for the Saved page); the page stores a token signed by this
 // server (the Worker verifies it against this server's key instead of Google's).
 import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
@@ -150,7 +150,7 @@ function seed(sqlite, bare) {
 const sqlite = new DatabaseSync(":memory:");
 sqlite.exec(readFileSync(new URL("../worker/test/schema.sql", import.meta.url), "utf8"));
 seed(sqlite, process.env.SEED === "bare");
-const env = { GITHUB_TOKEN: "dev", ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: EMAIL, DB: d1(sqlite) };
+const env = { GITHUB_TOKEN: "dev", ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: EMAIL + ",friend@example.com", DB: d1(sqlite) };
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
 createServer(async (req, res) => {
@@ -169,7 +169,7 @@ createServer(async (req, res) => {
     if (url.pathname === "/auth-config.js") {
       res.writeHead(200, { "Content-Type": TYPES[".js"] });
       res.end(`window.OPENMIND_GOOGLE_CLIENT_ID = ${JSON.stringify(CLIENT)};
-if (new URLSearchParams(location.search).has("dev_token")) { const x = new XMLHttpRequest(); x.open("GET", "/dev/token", false); x.send(); sessionStorage.setItem("om_id_token", x.responseText); }`);
+if (new URLSearchParams(location.search).has("dev_token")) { const x = new XMLHttpRequest(); x.open("GET", "/dev/token" + (new URLSearchParams(location.search).get("dev_token") === "friend" ? "?email=friend@example.com" : ""), false); x.send(); sessionStorage.setItem("om_id_token", x.responseText); }`);
       return;
     }
     const file = normalize(join(DOCS, url.pathname === "/" ? "index.html" : url.pathname));

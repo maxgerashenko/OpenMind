@@ -7,6 +7,7 @@ import presetData from "./presets.json" with { type: "json" };
 import { authorize } from "./auth.js";
 import { createCustom, deleteCustom, updateCustom } from "./custom.js";
 import { CrawlError, getCrawlStatus, startCrawl } from "./crawl.js";
+import { deleteBookmark, deleteLike, getSocial, putBookmark, putLike, putProfile } from "./saved.js";
 import methodology from "./methodology.json" with { type: "json" };
 import {
   ApiError, createBoard, deleteBoard, getBoards, getFlow, getIdea, getResults, getSignals,
@@ -204,6 +205,28 @@ export default {
     const { pathname } = url;
     const noStore = { "Cache-Control": "private, no-store" };
     if (request.method !== "GET" && request.method !== "HEAD") {
+      // Saved ideas, likes and my display name: each call only ever touches the caller's own rows.
+      const sm = /^\/api\/(saved|likes)\/([^/]+)$/.exec(pathname);
+      if (sm || pathname === "/api/profile") {
+        const method = request.method;
+        if (!(pathname === "/api/profile" ? method === "PUT" : method === "PUT" || method === "DELETE"))
+          return json({ error: "method not allowed" }, 405, { Allow: "GET, HEAD, PUT, DELETE, OPTIONS" });
+        if (request.headers.get("Origin") !== env.ALLOWED_ORIGIN) return json({ error: "forbidden origin" }, 403);
+        const email = await authorize(request, env, fetchImpl);
+        if (!email) return json({ error: "sign in with an allowed Google account" }, 401);
+        try {
+          let body = {};
+          if (method === "PUT") { try { body = await request.json(); } catch { body = pathname === "/api/profile" ? null : {}; } }
+          if (pathname === "/api/profile") return json(await putProfile(env.DB, email, body));
+          const ideaId = decodeURIComponent(sm[2]);
+          if (sm[1] === "saved") return json(method === "PUT" ? await putBookmark(env.DB, ideaId, email, body) : await deleteBookmark(env.DB, ideaId, email));
+          return json(method === "PUT" ? await putLike(env.DB, ideaId, email) : await deleteLike(env.DB, ideaId, email));
+        } catch (e) {
+          if (e instanceof ApiError) return json({ error: e.message }, e.status);
+          console.error("D1 write failed", e);
+          return json({ error: "database unavailable" }, 502);
+        }
+      }
       const m = /^\/api\/(sources|boards|connections|crawl|hypotheses)(?:\/([^/]+))?$/.exec(pathname);
       const method = request.method, id = m?.[2] ? decodeURIComponent(m[2]) : null;
       const allowed = m && (
@@ -266,6 +289,7 @@ export default {
       }
       if (pathname === "/api/crawl/status") return json(await getCrawlStatus(env, fetchImpl, env.DB), 200, noStore);
       if (pathname === "/api/flow") return json({ ...(await getFlow(env.DB)), generated_at: new Date().toISOString() }, 200, noStore);
+      if (pathname === "/api/social") return json({ ...(await getSocial(env.DB, env, await authorize(request, env, fetchImpl))), generated_at: new Date().toISOString() }, 200, noStore);
       if (pathname === "/api/boards") return json(await getBoards(env.DB), 200, noStore);
       if (pathname === "/api/results") return json({ ...(await getResults(env.DB, url.searchParams)), generated_at: new Date().toISOString() }, 200, noStore);
       if (pathname === "/api/stats") return json({ ...(await getStats(env.DB, url.searchParams)), generated_at: new Date().toISOString() }, 200, noStore);

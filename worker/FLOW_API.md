@@ -295,3 +295,15 @@ the number of distinct communities. `backfill-inputs` fills them for past runs a
 
 Added fields: `linked_apps[]` (`kind` existing_app | for_sale_listing, `name`, `url`, `source`, `method` launch_post | listing_keywords, `confidence` 0-1, `reason`, `matched_terms`, `details` with listing price/revenue/profit when known), `linked_apps_checked` (false = not checked yet, true with empty list = checked, none found) and `listings_considered`.
 Stored in D1 tables `idea_matches` and `idea_match_checks` (migrations/0004_idea_matches.sql). Matching rules: `src/openmind/matching.py`. Context only: never feeds hypothesis scores or boards.
+
+## Saved ideas and likes
+
+Per-user rows in D1 (`migrations/0005_saved_ideas.sql`, idempotent, additive): `idea_bookmarks` (idea_id + user_email, note, labels, links), `idea_likes` (idea_id + user_email) and `user_profiles` (display name). No foreign key to `ideas`: removing a bookmark or like only ever deletes the caller's own row, so another person's bookmark stays and the idea itself is never deleted. The API never returns an email; people are `{ id, name, initials }` (`id` is a short hash).
+
+| Method and path | What it does |
+| --- | --- |
+| `GET /api/social` | `{ me, users, ideas: { idea_id: { saved: [{ user, created_at, updated_at, note, labels, links }], liked: [{ user, created_at }] } } }` for everyone on the allowlist |
+| `PUT /api/saved/:idea_id` | Save, or update my `note` (text, 2000), `labels` (up to 8, 30 chars) and `links` (up to 10, `{ title, url }`, http(s) only). Fields left out are kept. Keeps the first save date |
+| `DELETE /api/saved/:idea_id` | Remove my bookmark only |
+| `PUT` / `DELETE /api/likes/:idea_id` | Like or un-like as me |
+| `PUT /api/profile` | `{ display_name }` for me (1-30 chars, not an email). Default is the part of the email before the @ |
