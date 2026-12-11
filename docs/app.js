@@ -42,7 +42,8 @@ const state = {
   auth: "out", email: "", denied: false,
   view: "flow", sel: null, selEdge: null, board: null,
   pos: loadPos(), drafts: {}, copyName: {},
-  adding: false, confirm: null, toast: null, q: "", run: "latest", verdict: "",
+  adding: false, confirm: null, toast: null, undo: null, q: "", run: "latest", verdict: "",
+  fUser: "all", fSaved: false, fLiked: false, sFilter: "all", sSort: "recent", confirmUnsave: null, nameEdit: false, editing: {},
 };
 let flow = null, flowError = null;
 let idToken = sessionStorage.getItem("om_id_token") || "";
@@ -50,7 +51,7 @@ const canEdit = () => state.auth === "in";
 
 function loadPos() { try { return JSON.parse(localStorage.getItem("om_canvas_pos")) || {}; } catch { return {}; } }
 function savePos() { try { localStorage.setItem("om_canvas_pos", JSON.stringify(state.pos)); } catch { /* private mode */ } }
-function toast(msg) { state.toast = msg; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { state.toast = null; render(); }, 4200); }
+function toast(msg, undo) { state.toast = msg; state.undo = undo || null; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { state.toast = null; state.undo = null; render(); }, undo ? 8000 : 4200); }
 function select(type, id) { state.selEdge = null; state.confirm = null; state.scrollSel = true; state.sel = { type, id }; render(); }
 
 /* ---------- API ---------- */
@@ -89,8 +90,8 @@ async function loadFlow() {
 }
 async function reload() { cache.forEach(c => { c.stale = true; }); await loadFlow(); render(); }
 // One write: call the API, show what happened, refresh the canvas.
-async function write(fn, okMsg) {
-  try { const r = await fn(); await reload(); toast(typeof okMsg === "function" ? okMsg(r) : okMsg); return r; }
+async function write(fn, okMsg, undo) {
+  try { const r = await fn(); await reload(); toast(typeof okMsg === "function" ? okMsg(r) : okMsg, undo); return r; }
   catch (e) { await reload(); toast(e.message); return null; }
 }
 
@@ -545,6 +546,7 @@ function BoardPane(id, head) {
 }
 
 function IdeaPane(id, head) {
+  use("/api/social");
   const b = board(), c = use(`/api/ideas/${encodeURIComponent(id)}?board=${encodeURIComponent(b.id)}`);
   if (!c.value) return h("aside", { class: "pane wide" }, head("Idea", "Idea"), Loading(c));
   const d = c.value, i = d.idea, sec = (t, x) => (x ? h("div", { class: "dsec" }, h("h3", {}, t), h("p", {}, x)) : null);
@@ -553,6 +555,7 @@ function IdeaPane(id, head) {
   const meta = Object.fromEntries(d.breakdown.map(x => [x.id, x]));
   return h("aside", { class: "pane wide" }, head("Idea", i.title), h("p", { class: "sub" }, i.one_liner),
     h("div", { class: "scoreline" }, h("b", { class: "bigscore" }, fx(ev.score)), h("span", { class: "sub" }, `of 100 on ${b.name}${b.draft ? " (unsaved weights)" : ""}`), Verdict(ev.verdict)),
+    soc() ? h("div", { class: "pact" }, SaveButtons(i.idea_id, i.title)) : null, SocialLists(i.idea_id),
     ev.not_assessable.length ? h("div", { class: "warn" }, whyNot(ev.not_assessable)) : null,
     ev.failed.length ? h("div", { class: "warn" }, "Below the minimum: " + ev.failed.map(f => `${short(f.id)} ${fx(f.actual)} (needs ${f.min})`).join(", ") + ".") : null,
     ev.unscored.length ? h("div", { class: "warn" }, "Minimum not checked, no score yet: " + ev.unscored.map(f => `${short(f.id)} (needs ${f.min})`).join(", ") + ". The idea cannot be selected until it is scored.") : null,
@@ -631,21 +634,24 @@ function resultRows(res) {
   let rows = b.draft ? rankWith(res.ideas, b) : res.ideas;
   const all = rows, q = state.q.trim().toLowerCase();
   if (state.verdict) rows = rows.filter(r => r.verdict === state.verdict);
+  rows = applySocial(rows);
   if (q) rows = rows.filter(r => [r.title, r.one_liner, r.target_icp, (r.tags || []).join(" ")].join(" ").toLowerCase().includes(q));
   return { all, rows };
 }
 function ResultsTable(res) {
   const { rows } = resultRows(res), C = criteria();
   if (!res.ideas.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas yet"), h("p", {}, "Ideas appear here after a crawl finds and scores them."));
-  if (!rows.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas match"), h("p", {}, "Clear the filters to see all ideas."), h("button", { class: "btn", onclick: () => { state.q = ""; state.verdict = ""; render(); } }, "Clear filters"));
+  if (!rows.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas match"), h("p", {}, "Clear the filters to see all ideas."), h("button", { class: "btn", onclick: () => { state.q = ""; state.verdict = ""; clearSocialFilters(); render(); } }, "Clear filters"));
   return h("table", { class: "rank", id: "rows" },
-    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Idea"), C.map(k => h("th", { class: "num hide-md", title: hyp(k).name }, short(k))), h("th", {}, "Verdict"), h("th", { class: "num" }, "Score"))),
-    h("tbody", {}, rows.map(r => h("tr", { tabindex: 0, class: state.sel?.type === "idea" && state.sel.id === r.idea_id ? "on" : "", onclick: () => select("idea", r.idea_id), onkeydown: e => { if (e.key === "Enter") select("idea", r.idea_id); } },
+    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Idea"), h("th", {}, "Saved by"), C.map(k => h("th", { class: "num hide-md", title: hyp(k).name }, short(k))), h("th", {}, "Verdict"), h("th", { class: "num" }, "Score"), h("th", {}, h("span", { class: "sr" }, "Save and like")))),
+    h("tbody", {}, rows.map(r => h("tr", { tabindex: 0, class: state.sel?.type === "idea" && state.sel.id === r.idea_id ? "on" : "", onclick: () => select("idea", r.idea_id), onkeydown: e => { if (e.key === "Enter" && e.target === e.currentTarget) select("idea", r.idea_id); } },
       h("td", { class: "rk" }, r.rank), h("td", {}, h("b", {}, r.title), h("div", { class: "sub" }, r.target_icp, state.run === "all" ? " · " + fmtDate(r.run_created_at) : "")),
+      h("td", {}, soc() ? AvStack(socFor(r.idea_id).saved) : null),
       C.map(k => h("td", { class: "num hide-md heat" + (r.failed.some(f => f.id === k) ? " fail" : ""), style: `--v:${Math.max(0, ((r.scores[k] ?? 5) - 3) / 7)}` }, fx(r.scores[k]))),
-      h("td", {}, Verdict(r.verdict)), h("td", { class: "num" }, h("b", { class: "score" }, fx(r.score)))))));
+      h("td", {}, Verdict(r.verdict)), h("td", { class: "num" }, h("b", { class: "score" }, fx(r.score))), RowActions(r.idea_id, r.title)))));
 }
 function Results() {
+  use("/api/social");
   const b = board(), c = use(`/api/results?board=${encodeURIComponent(b.id)}&run=${encodeURIComponent(state.run)}`), res = c.value;
   const top = h("div", { class: "phrow" }, h("div", {}, h("h1", {}, "Board results"), h("p", { class: "sub" }, "Ideas ranked by the board you pick. Click an idea to see where its score comes from.")),
     h("button", { class: "btn ghost", onclick: () => { state.view = "flow"; select("board", b.id); } }, "Rebalance this board"));
@@ -663,6 +669,8 @@ function Results() {
       h("label", { class: "fld search" }, h("span", {}, "Search"), h("input", { type: "search", placeholder: "Title, customer or tag", value: state.q, oninput: e => { state.q = e.target.value; $("#rows").replaceWith(ResultsTable(res)); } })),
       sel("Crawl run", state.run, [["latest", "Latest run"], ["all", "All runs"], ...runs.map(r => [r.run_id, `${fmtDateTime(r.created_at)} · ${r.ideas} ideas`])], v => { state.run = v; }),
       sel("Verdict", state.verdict, [["", "All"], ...Object.entries(VERD)], v => { state.verdict = v; })),
+    SocialFilters(),
+    socialFilterOn() ? h("p", { class: "count" }, `Showing ${resultRows(res).rows.length} of ${res.ideas.length} ideas`, h("button", { class: "linkb", onclick: () => { clearSocialFilters(); render(); } }, "Clear user, saved and liked filters")) : null,
     ResultsTable(res));
 }
 function Stats() {
@@ -851,6 +859,206 @@ function HypDialog() {
         h("button", { class: "btn ghost", onclick: closeHyp }, "Cancel"), h("button", { class: "btn", disabled: hedit.busy, onclick: saveHyp }, hedit.busy ? "Saving…" : "Save"))));
 }
 
+/* ---------- Saved ideas and likes ---------- */
+// Bookmarks and likes belong to one person each. Removing yours never removes anyone else's, and an
+// idea is never deleted from here. People appear as initials and display names, never emails.
+const SIC = {
+  saved: '<path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.5a1 1 0 0 1 1-1z"/>',
+  like: '<path d="M12 20.5s-7.5-4.6-7.5-10.3A4.2 4.2 0 0 1 12 7.6a4.2 4.2 0 0 1 7.5 2.6c0 5.7-7.5 10.3-7.5 10.3z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  edit: '<path d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"/>',
+};
+function icon(name, filled, size = 22) {
+  const el = s("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: filled ? "currentColor" : "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  el.innerHTML = SIC[name]; return el;
+}
+const enc = encodeURIComponent;
+const soc = () => cache.get("/api/social")?.value || null;
+const meId = () => soc()?.me.id;
+const socFor = id => ({ saved: soc()?.ideas[id]?.saved || [], liked: soc()?.ideas[id]?.liked || [] });
+const myMark = id => socFor(id).saved.find(x => x.user === meId());
+const iLike = id => socFor(id).liked.some(x => x.user === meId());
+const personName = u => (u.id === meId() ? "you" : u.name);
+const userOf = uid => soc()?.users.find(u => u.id === uid);
+const names = list => { const n = list.map(x => userOf(x.user)).filter(Boolean).map(u => (u.id === meId() ? "you" : u.name)); return n.length > 1 ? n.slice(0, -1).join(", ") + " and " + n.at(-1) : n[0] || ""; };
+function Av(u, cls = "") {
+  const i = soc().users.findIndex(x => x.id === u.id);
+  return h("span", { class: "av " + (i % 2 ? "u2 " : "") + cls, title: u.id === meId() ? u.name + " (you)" : u.name }, u.initials);
+}
+function AvStack(list) {
+  const us = list.map(x => userOf(x.user)).filter(Boolean);
+  if (!us.length) return h("span", { class: "sub" }, "–");
+  return h("span", { class: "avs", role: "img", "aria-label": "Saved by " + names(list) }, us.map(u => Av(u, "sm")));
+}
+const ago = v => { const d = Math.floor((Date.now() - new Date(v)) / 864e5); return d <= 0 ? "today" : d === 1 ? "yesterday" : d < 14 ? d + " days ago" : fmtDate(v); };
+
+function toggleLike(id) { const on = iLike(id); write(() => api(on ? "DELETE" : "PUT", "/api/likes/" + enc(id)), on ? "Like removed." : "Liked."); }
+function saveIdea(id) { write(() => api("PUT", "/api/saved/" + enc(id), {}), "Saved. It is on your Saved page."); }
+function putMark(id, body, msg) { return write(() => api("PUT", "/api/saved/" + enc(id), body), msg); }
+function askUnsave(id, title) { state.confirmUnsave = { id, title }; render(); }
+function doUnsave() {
+  const { id, title } = state.confirmUnsave, m = myMark(id), others = socFor(id).saved.filter(x => x.user !== meId());
+  state.confirmUnsave = null;
+  write(() => api("DELETE", "/api/saved/" + enc(id)),
+    others.length ? `Removed your bookmark. ${names(others)} still ${others.length > 1 ? "have" : "has"} it saved.` : "Removed your bookmark.",
+    () => write(() => api("PUT", "/api/saved/" + enc(id), { note: m.note, labels: m.labels, links: m.links }), `Restored your bookmark on “${title}”.`));
+}
+const toggleSave = (id, title) => (myMark(id) ? askUnsave(id, title) : saveIdea(id));
+function UnsaveDialog() {
+  const c = state.confirmUnsave; if (!c || !soc()) return null;
+  const others = socFor(c.id).saved.filter(x => x.user !== meId()), close = () => { state.confirmUnsave = null; render(); };
+  return h("div", { class: "overlay", onclick: e => { if (e.target === e.currentTarget) close(); } },
+    h("div", { class: "dlg", role: "dialog", "aria-label": "Remove your bookmark" },
+      h("h3", {}, `Remove your bookmark on “${c.title}”?`),
+      others.length
+        ? h("p", {}, `${names(others)} also ${others.length > 1 ? "saved" : "saved"} this idea, so it stays on the Saved page as “Saved by ${names(others)}”. Only your note, labels and links are removed. The idea is never deleted.`)
+        : h("p", {}, "Nobody else saved this idea, so it leaves the Saved page. It stays in Results. Your note, labels and links are removed."),
+      h("p", { class: "fine" }, "You can undo this right after."),
+      h("div", { class: "dlga" }, h("button", { class: "btn ghost", onclick: close }, "Keep bookmark"), h("button", { class: "btn danger solid", onclick: doUnsave }, "Remove my bookmark"))));
+}
+function SaveButtons(id, title, cls = "ab") {
+  if (!soc()) return null;
+  const sm = !!myMark(id), lm = iLike(id), n = socFor(id).liked.length;
+  return [
+    h("button", { class: cls + " save" + (sm ? " on" : ""), "aria-pressed": String(sm), onclick: () => toggleSave(id, title) }, icon("saved", sm, 16), sm ? "Saved" : "Save"),
+    h("button", { class: cls + " like" + (lm ? " on" : ""), "aria-pressed": String(lm), onclick: () => toggleLike(id) }, icon("like", lm, 16), lm ? "Liked" : "Like", n ? " · " + n : ""),
+  ];
+}
+function RowActions(id, title) {
+  if (!soc()) return h("td", { class: "acts" });
+  const sm = !!myMark(id), lm = iLike(id), n = socFor(id).liked.length, stop = fn => e => { e.stopPropagation(); fn(); };
+  return h("td", { class: "acts" },
+    h("button", { class: "ib like" + (lm ? " on" : ""), "aria-pressed": String(lm), "aria-label": (lm ? "Remove your like from " : "Like ") + title, title: lm ? "Remove your like" : "Like", onclick: stop(() => toggleLike(id)) }, icon("like", lm, 17), n || ""),
+    h("button", { class: "ib save" + (sm ? " on" : ""), "aria-pressed": String(sm), "aria-label": (sm ? "Remove your bookmark from " : "Save ") + title, title: sm ? "Remove your bookmark" : "Save", onclick: stop(() => toggleSave(id, title)) }, icon("saved", sm, 17)));
+}
+function SocialLists(id) {
+  const S = soc(); if (!S) return null;
+  const { saved, liked } = socFor(id), row = (label, list) => (list.length ? h("div", {}, h("h3", {}, label), h("ul", { class: "who-list" }, list.map(x => { const u = userOf(x.user); return u ? h("li", {}, Av(u, "sm"), h("span", {}, u.id === S.me.id ? u.name + " (you)" : u.name, h("span", { class: "sub" }, " · " + ago(x.created_at)))) : null; }))) : null);
+  return [row("Saved by", saved), row("Liked by", liked)];
+}
+
+/* Results filters: by user, saved, liked */
+function Pill(label, on, onclick, extra, count) {
+  return h("button", { class: "fp" + (on ? " on" : ""), "aria-pressed": String(on), onclick }, on ? h("span", { "aria-hidden": "true" }, "✓") : null, extra, label, count != null ? h("em", {}, count) : null);
+}
+const socialFilterOn = () => state.fUser !== "all" || state.fSaved || state.fLiked;
+function clearSocialFilters() { state.fUser = "all"; state.fSaved = false; state.fLiked = false; }
+function applySocial(rows) {
+  const S = soc(); if (!S || !socialFilterOn()) return rows;
+  const u = state.fUser === "all" ? null : state.fUser === "me" ? S.me.id : state.fUser;
+  const by = list => (u ? list.some(x => x.user === u) : list.length > 0);
+  return rows.filter(r => {
+    const { saved, liked } = socFor(r.idea_id);
+    if (state.fSaved && !by(saved)) return false;
+    if (state.fLiked && !by(liked)) return false;
+    if (u && !state.fSaved && !state.fLiked) return by(saved) || by(liked);
+    return true;
+  });
+}
+function SocialFilters() {
+  const S = soc(); if (!S) return null;
+  const go = f => () => { f(); render(); };
+  return h("div", { class: "filters" },
+    h("fieldset", { class: "fgrp" }, h("legend", {}, "By user"), h("div", { class: "fpills" },
+      Pill("All", state.fUser === "all", go(() => { state.fUser = "all"; })),
+      Pill("Me", state.fUser === "me", go(() => { state.fUser = state.fUser === "me" ? "all" : "me"; }), Av(S.me, "sm")),
+      S.users.filter(u => u.id !== S.me.id).map(u => Pill(u.name, state.fUser === u.id, go(() => { state.fUser = state.fUser === u.id ? "all" : u.id; }), Av(u, "sm"))))),
+    h("fieldset", { class: "fgrp" }, h("legend", {}, "Show only"), h("div", { class: "fpills" },
+      Pill("Saved", state.fSaved, go(() => { state.fSaved = !state.fSaved; }), icon("saved", state.fSaved, 12)),
+      Pill("Liked", state.fLiked, go(() => { state.fLiked = !state.fLiked; }), icon("like", state.fLiked, 12)))));
+}
+
+/* Saved page */
+function MarkCols(r, S) {
+  const id = r.idea_id, saved = socFor(id).saved, mine = saved.find(x => x.user === S.me.id);
+  const ordered = [...(mine ? [mine] : []), ...saved.filter(x => x.user !== S.me.id)];
+  const readOnly = x => {
+    const me = x.user === S.me.id, who = me ? "Your" : userOf(x.user).name + "’s";
+    return h("div", { class: "ucol" }, UHead(x, me),
+      x.labels.length ? h("div", {}, h("h4", {}, "Labels"), x.labels.map(t => h("span", { class: "tag" }, t))) : null,
+      x.note ? h("div", {}, h("h4", {}, who + " note"), h("blockquote", {}, x.note)) : null,
+      x.links.length ? h("div", {}, h("h4", {}, who + " links"), LinkList(x.links)) : null,
+      !x.note && !x.labels.length && !x.links.length ? h("p", { class: "none" }, me ? "Nothing added yet. Use the pencil to add a note, labels or links." : "No note, labels or links yet.") : null);
+  };
+  const UHead = (x, mineHead) => { const u = userOf(x.user); return h("div", { class: "uh" }, Av(u, "lg"), h("div", {}, h("b", {}, u.name + (u.id === S.me.id ? " (you)" : "")), h("small", {}, "Saved " + ago(x.created_at))),
+    mineHead ? [h("span", { class: "grow" }), h("button", { class: "ib", "aria-label": "Edit your note, labels and links", title: "Edit", onclick: () => { state.editing[id] = true; render(); } }, icon("edit", false, 16)),
+      h("button", { class: "btn sm ghost", onclick: () => askUnsave(id, r.title) }, "Remove my bookmark")] : null); };
+  const editable = x => {
+    const labelIn = h("input", { type: "text", maxlength: 30, placeholder: "Add a label, e.g. talk to users", "aria-label": "New label" });
+    const lt = h("input", { type: "text", maxlength: 80, placeholder: "Link title", "aria-label": "Link title" }), lu = h("input", { type: "url", maxlength: 300, placeholder: "https://…", "aria-label": "Link address" });
+    const note = h("textarea", { maxlength: 2000, placeholder: "Why you saved it, what to check next…", "aria-label": "Your note", onblur: e => { if (e.target.value !== x.note) putMark(id, { note: e.target.value }, "Note saved."); } }, x.note);
+    note.value = x.note;
+    return h("div", { class: "ucol" },
+      h("div", { class: "uh" }, Av(S.me, "lg"), h("div", {}, h("b", {}, S.me.name + " (you)"), h("small", {}, "Editing")), h("span", { class: "grow" }),
+        h("button", { class: "btn sm", onclick: () => { delete state.editing[id]; render(); } }, "Done")),
+      h("div", {}, h("h4", {}, "Labels"), x.labels.map(t => h("span", { class: "tag" }, t, h("button", { "aria-label": "Remove label " + t, onclick: () => putMark(id, { labels: x.labels.filter(y => y !== t) }, "Label removed.") }, "×"))),
+        h("form", { class: "inl", onsubmit: e => { e.preventDefault(); const v = labelIn.value.trim(); if (v && !x.labels.includes(v)) putMark(id, { labels: [...x.labels, v] }, "Label added."); } }, labelIn, h("button", { class: "btn sm ghost" }, "Add"))),
+      h("div", {}, h("h4", {}, "Your note"), note),
+      h("div", {}, h("h4", {}, "Your links"), x.links.length ? LinkList(x.links, i => putMark(id, { links: x.links.filter((_, j) => j !== i) }, "Link removed.")) : null,
+        h("form", { class: "inl", onsubmit: e => { e.preventDefault(); const url = lu.value.trim(); if (!safeUrl(url)) return toast("The link must start with http:// or https://."); putMark(id, { links: [...x.links, { title: lt.value.trim(), url }] }, "Link added."); } }, lt, lu, h("button", { class: "btn sm ghost" }, "Add"))));
+  };
+  const ghost = !mine ? h("div", { class: "ucol ghost" }, h("p", {}, "You have not saved this idea. Your own note, labels and links go here once you do."), h("button", { class: "btn sm", onclick: () => saveIdea(id) }, "Save it too")) : null;
+  return h("div", { class: "sc-users" }, ordered.map(x => (x.user === S.me.id && state.editing[id] ? editable(x) : readOnly(x))), ghost);
+}
+function LinkList(links, onRemove) {
+  return h("ul", { class: "links" }, links.map((l, i) => h("li", {}, ext(l.url, l.title || l.url.replace(/^https?:\/\//, "")), l.title ? h("small", {}, (() => { try { return new URL(l.url).hostname; } catch { return ""; } })()) : null,
+    onRemove ? h("button", { class: "ib", "aria-label": "Remove link " + (l.title || l.url), onclick: () => onRemove(i) }, "×") : null)));
+}
+function SavedCard(r, rk, S) {
+  const { saved, liked } = socFor(r.idea_id), mine = saved.some(x => x.user === S.me.id);
+  const flag = saved.length > 1 ? "Saved by both" : mine ? "Saved by you" : "Saved by " + names(saved);
+  const open = () => select("idea", r.idea_id);
+  return h("li", { class: "scard" + (state.sel?.type === "idea" && state.sel.id === r.idea_id ? " on" : ""),
+    onclick: e => { if (!e.target.closest("button, a, input, textarea, select, label, form, .ucol")) open(); } },
+    h("div", { class: "sc-h" },
+      h("div", {}, h("div", { class: "sc-flags" }, h("span", { class: "pill " + (mine ? "saved" : "other") }, icon("saved", mine, 12), flag), Verdict(r.verdict)),
+        h("h2", {}, h("button", { "aria-label": r.title + ", open all details", onclick: open }, r.title)), r.one_liner ? h("p", { class: "sub" }, r.one_liner) : null),
+      h("div", { class: "big" }, h("b", {}, fx(r.score)), h("small", {}, "of 100"), h("small", {}, `Rank ${rk.rank} of ${rk.of}`))),
+    h("div", { class: "sc-meta" }, h("span", { class: "const" }, h("span", {}, "Board"), board().name), h("span", { class: "const" }, h("span", {}, "Crawl run"), fmtDate(r.run_created_at)),
+      r.target_icp ? h("span", { class: "const" }, h("span", {}, "For"), r.target_icp) : null, (r.tags || []).map(t => h("span", { class: "tag" }, t))),
+    h("div", { class: "sc-social" }, h("div", { class: "by" }, AvStack(saved), h("span", {}, "Saved by " + saved.map(x => `${userOf(x.user).id === S.me.id ? "you" : userOf(x.user).name} ${ago(x.created_at)}`).join(" and "))),
+      h("span", { class: "grow" }), liked.length ? h("span", { class: "likes" }, "Liked by " + names(liked)) : null,
+      SaveButtons(r.idea_id, r.title)),
+    MarkCols(r, S));
+}
+function NameEditor(S) {
+  if (!state.nameEdit) return h("p", { class: "namefix" }, "You appear as ", h("b", {}, S.me.name), " (", S.me.initials, "). ", h("button", { class: "linkb", onclick: () => { state.nameEdit = true; render(); } }, "Change name"));
+  const inp = h("input", { type: "text", maxlength: 30, value: S.me.name, "aria-label": "Your display name" });
+  return h("form", { class: "namefix", onsubmit: e => { e.preventDefault(); const v = inp.value.trim(); state.nameEdit = false; if (v) write(() => api("PUT", "/api/profile", { display_name: v }), "Name updated."); else render(); } },
+    "Your display name", inp, h("button", { class: "btn sm" }, "Save"), h("button", { type: "button", class: "btn sm ghost", onclick: () => { state.nameEdit = false; render(); } }, "Cancel"));
+}
+function SavedPage() {
+  const b = board(), c = use(`/api/results?board=${enc(b.id)}&run=all`), sc = use("/api/social"), S = sc.value, res = c.value;
+  const top = h("div", {}, h("h1", {}, "Saved ideas"));
+  if (!res || !S) return h("div", { class: "page" }, top, Loading(!S ? sc : c));
+  const rows = b.draft ? rankWith(res.ideas, b) : res.ideas, perRun = {}, ranks = {};
+  rows.forEach(r => { perRun[r.run_id] = (perRun[r.run_id] || 0) + 1; ranks[r.idea_id] = perRun[r.run_id]; });
+  const rk = r => ({ rank: ranks[r.idea_id], of: perRun[r.run_id] });
+  const all = rows.filter(r => socFor(r.idea_id).saved.length);
+  const others = S.users.filter(u => u.id !== S.me.id), isMine = r => socFor(r.idea_id).saved.some(x => x.user === S.me.id);
+  const sets = {
+    all, me: all.filter(isMine), both: all.filter(r => isMine(r) && socFor(r.idea_id).saved.some(x => x.user !== S.me.id)),
+    liked: all.filter(r => socFor(r.idea_id).liked.length),
+    ...Object.fromEntries(others.map(u => ["u:" + u.id, all.filter(r => socFor(r.idea_id).saved.some(x => x.user === u.id))])),
+  };
+  const F = [["all", "All saved"], ["me", "Saved by me"], ...others.map(u => ["u:" + u.id, "Saved by " + u.name]), ...(others.length ? [["both", "Saved by both"]] : []), ["liked", "Liked"]];
+  if (!sets[state.sFilter]) state.sFilter = "all";
+  const list = [...sets[state.sFilter]].sort((x, y) => state.sSort === "score" ? y.score - x.score
+    : Math.max(...socFor(y.idea_id).saved.map(m => +new Date(m.created_at))) - Math.max(...socFor(x.idea_id).saved.map(m => +new Date(m.created_at))));
+  const go = f => () => { f(); render(); };
+  return h("div", { class: "page" }, top,
+    h("p", { class: "sub" }, others.length ? `Ideas you and ${others.map(u => u.name).join(", ")} bookmarked. Each of you keeps your own note, labels and links, and can read the other’s.` : "Ideas you bookmarked. Each person who saves one keeps their own note, labels and links."),
+    NameEditor(S),
+    h("p", { class: "rule" }, icon("info", false, 16), h("span", {}, h("b", {}, "Bookmarks are personal. "), "Removing yours never removes anyone else’s. An idea stays on this page while at least one person has it saved, and it is never deleted from Results.")),
+    h("div", { class: "sbar" },
+      h("fieldset", { class: "fgrp" }, h("legend", {}, "Show"), h("div", { class: "fpills" }, F.map(([k, l]) => Pill(l, state.sFilter === k, go(() => { state.sFilter = k; }), k === "liked" ? icon("like", state.sFilter === k, 12) : null, sets[k].length)))),
+      h("fieldset", { class: "fgrp" }, h("legend", {}, "Sort"), h("div", { class: "seg" }, [["recent", "Most recent"], ["score", "Highest score"]].map(([k, l]) => h("button", { class: state.sSort === k ? "on" : "", "aria-pressed": String(state.sSort === k), onclick: go(() => { state.sSort = k; }) }, l))))),
+    list.length ? [h("p", { class: "count" }, `${list.length} idea${list.length === 1 ? "" : "s"} · scores from ${b.name}`), h("ul", { class: "scards" }, list.map(r => SavedCard(r, rk(r), S)))]
+      : h("div", { class: "empty dashed" }, h("span", { class: "eico" }, icon("saved", false)), h("p", {}, h("b", {}, all.length ? "Nothing matches this filter" : "No saved ideas yet")),
+        h("p", {}, all.length ? "Pick another filter above." : "Save an idea from Results with the bookmark button. It will show up here with who saved it, and you can add a note, labels and links."),
+        h("button", { class: "btn", onclick: () => { if (all.length) { state.sFilter = "all"; } else state.view = "results"; render(); } }, all.length ? "Show all saved" : "Go to Results")));
+}
+
 /* ---------- shell ---------- */
 // Static icon paths (no data goes through innerHTML).
 const IC = {
@@ -860,14 +1068,17 @@ const IC = {
   hyps: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
   results: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  saved: SIC.saved,
 };
-const MENU = [["flow", "Flow", null], ["sources", "Sources", "sources"], ["data", "Inputs", "dataset"], ["hyps", "Hypotheses", null], ["results", "Results", null], ["stats", "Stats", null]];
+const MENU = [["flow", "Flow", null], ["sources", "Sources", "sources"], ["data", "Inputs", "dataset"], ["hyps", "Hypotheses", null], ["results", "Results", null], ["saved", "Saved", null], ["stats", "Stats", null]];
+const savedCount = () => { const S = soc(); return S ? Object.values(S.ideas).filter(x => x.saved.length).length : 0; };
 function Menu() {
+  use("/api/social");
   return h("nav", { class: "menu", "aria-label": "Main" }, h("div", { class: "brand", title: "OpenMind" }, h("span", { class: "mark" }, "◐")),
     MENU.map(([k, l, pane]) => {
       const on = pane ? state.view === "flow" && state.sel?.type === pane : state.view === k && !(k === "flow" && ["sources", "dataset"].includes(state.sel?.type));
-      const icon = h("span", { class: "mi" }); icon.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]}</svg>`;
-      return h("button", { class: "mb" + (on ? " on" : ""), "aria-current": on ? "page" : null, onclick: () => { state.selEdge = null; if (pane) { state.view = "flow"; state.sel = { type: pane, id: flow?.dataset.id || "signals" }; } else { state.view = k; state.sel = null; } render(); } }, icon, h("span", { class: "ml" }, l));
+      const mi = h("span", { class: "mi" }); mi.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]}</svg>`;
+      return h("button", { class: "mb" + (on ? " on" : ""), "aria-current": on ? "page" : null, onclick: () => { state.selEdge = null; if (pane) { state.view = "flow"; state.sel = { type: pane, id: flow?.dataset.id || "signals" }; } else { state.view = k; state.sel = null; } render(); } }, mi, h("span", { class: "ml" }, l), k === "saved" && savedCount() ? h("span", { class: "cnt", "aria-label": savedCount() + " saved" }, savedCount()) : null);
     }),
     h("div", { class: "grow" }), h("span", { class: "av", title: (state.email || "Signed in") + " · Can edit" }, (state.email || "?")[0].toUpperCase()),
     h("button", { class: "mb", onclick: signOut }, h("span", { class: "ml" }, "Sign out")));
@@ -894,7 +1105,7 @@ function render() {
     return;
   }
   const pane = Pane();
-  const main = h("main", { class: "main" }, state.view === "flow" ? [Consts(), FlowNotice(), Canvas()] : state.view === "results" ? Results() : state.view === "stats" ? Stats() : Hypotheses());
+  const main = h("main", { class: "main" }, state.view === "flow" ? [Consts(), FlowNotice(), Canvas()] : state.view === "results" ? Results() : state.view === "saved" ? SavedPage() : state.view === "stats" ? Stats() : Hypotheses());
   root.replaceChildren(h("div", { class: "app" + (pane ? " haspane" : "") }, Menu(), main, pane));
   if (state.lastView === state.view) { main.scrollTop = ms; main.scrollLeft = ml; }
   state.lastView = state.view;
@@ -904,9 +1115,11 @@ function render() {
   state.scrollSel = false;
   const dlg = CrawlDialog(); if (dlg) root.append(dlg);
   const hdlg = HypDialog(); if (hdlg) root.append(hdlg);
-  if (state.toast) root.append(h("div", { class: "toast", role: "status" }, state.toast));
+  const udlg = UnsaveDialog(); if (udlg) root.append(udlg);
+  if (state.toast) root.append(h("div", { class: "toast", role: "status" }, state.toast, state.undo ? h("button", { class: "tundo", onclick: () => { const u = state.undo; state.toast = null; state.undo = null; u(); } }, "Undo") : null));
 }
 addEventListener("keydown", e => {
+  if (e.key === "Escape" && state.confirmUnsave) { state.confirmUnsave = null; render(); return; }
   if (!state.selEdge || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if (e.key === "Escape") { state.selEdge = null; render(); }
   if (e.key === "Delete" || e.key === "Backspace") {
