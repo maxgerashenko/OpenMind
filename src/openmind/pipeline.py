@@ -1,6 +1,7 @@
 """End-to-end orchestration pipeline: crawl -> save -> extract -> evaluate -> persist."""
 
 from datetime import datetime, timezone
+from typing import Callable
 
 from openmind.agents.analyzer import (
     extract_pain_points,
@@ -38,6 +39,7 @@ async def run_discovery_pipeline(
     settings: Settings | None = None,
     llm_client: LLMClient | None = None,
     crawlers: dict[SourceType, BaseCrawler] | None = None,
+    after_raw_saved: Callable[[str], None] | None = None,
 ) -> DiscoveryRun:
     """Execute crawl, persist raw signals, extract pain points, and score business ideas."""
     cfg = settings or get_settings()
@@ -58,6 +60,7 @@ async def run_discovery_pipeline(
             request=request,
             user_agent=cfg.user_agent,
             timeout=cfg.request_timeout,
+            request_delay=cfg.request_delay,
             crawlers=crawlers,
             reddit_client_id=cfg.reddit_client_id,
             reddit_client_secret=cfg.reddit_client_secret,
@@ -81,6 +84,8 @@ async def run_discovery_pipeline(
         db.save_signal_inputs(run.id, signals)
         connections = db.get_hypothesis_connections()
         db.save_run_flow(run.id, provider_label, connections)
+        if after_raw_saved is not None:
+            after_raw_saved(run.id)  # e.g. upload the raw signals before anything is extracted or scored
 
         # Marketplace listings and interviews are saved above but must not be mistaken for
         # user pain: only community posts are clustered into pain points.

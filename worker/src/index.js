@@ -7,6 +7,7 @@ import presetData from "./presets.json" with { type: "json" };
 import { authorize } from "./auth.js";
 import { createCustom, deleteCustom, updateCustom } from "./custom.js";
 import { CrawlError, getCrawlStatus, startCrawl } from "./crawl.js";
+import { handleRunner } from "./runner.js";
 import methodology from "./methodology.json" with { type: "json" };
 import {
   ApiError, createBoard, deleteBoard, getBoards, getFlow, getIdea, getResults, getSignals,
@@ -203,6 +204,8 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
     const noStore = { "Cache-Control": "private, no-store" };
+    // The Mac crawl runner has its own key and its own few endpoints (runner.js); it is not a browser.
+    if (pathname.startsWith("/api/runner/")) return handleRunner(request, env, pathname);
     if (request.method !== "GET" && request.method !== "HEAD") {
       const m = /^\/api\/(sources|boards|connections|crawl|hypotheses)(?:\/([^/]+))?$/.exec(pathname);
       const method = request.method, id = m?.[2] ? decodeURIComponent(m[2]) : null;
