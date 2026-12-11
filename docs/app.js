@@ -77,7 +77,7 @@ function syncHash() {
 }
 // Click on empty page space closes the idea panel.
 addEventListener("click", e => {
-  if (state.sel?.type !== "idea" || !e.target.closest(".main") || e.target.closest("tbody.idea, button, a, input, select, label, summary, .toast, dialog, .modal")) return;
+  if (state.sel?.type !== "idea" || !e.target.closest(".main") || e.target.closest(".srow, button, a, input, select, label, summary, .toast, dialog, .modal")) return;
   state.sel = null; render();
 });
 addEventListener("hashchange", () => { applyHash(); render(); });
@@ -683,18 +683,22 @@ function ResultsTable(res) {
   if (!rows.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas match"), h("p", {}, "Clear the filters to see all ideas."), h("button", { class: "btn", onclick: () => { state.q = ""; state.verdict = ""; clearSocialFilters(); render(); } }, "Clear filters"));
   const open = id => select("idea", id), on = r => state.sel?.type === "idea" && state.sel.id === r.idea_id;
   const keyOpen = r => e => { if (e.key === "Enter" && e.target === e.currentTarget) open(r.idea_id); };
-  // Three rows per idea: title, a small description line, then the hypothesis numbers under their column headings.
-  const n = C.length;
-  return h("table", { class: "rank two", id: "rows" },
-    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Idea"), C.map(k => h("th", { class: "num", title: hyp(k).name }, short(k))), h("th", {}, "Verdict"), h("th", { class: "num" }, "Score"), h("th", {}, h("span", { class: "sr" }, "Save and like")))),
-    rows.map(r => h("tbody", { class: "idea" + (on(r) ? " on" : "") },
-      h("tr", { class: "r1", tabindex: 0, onclick: () => open(r.idea_id), onkeydown: keyOpen(r) },
-        h("td", { class: "rk" }, r.rank), h("td", { colspan: n + 1 }, h("b", {}, r.title), soc() ? [" ", AvStack(socFor(r.idea_id).saved)] : null, state.run === "all" ? h("span", { class: "sub" }, " · " + fmtDate(r.run_created_at)) : null),
-        h("td", {}, Verdict(r.verdict)), h("td", { class: "num" }, h("b", { class: "score" }, fx(r.score))), RowActions(r.idea_id, r.title)),
-      h("tr", { class: "r2", onclick: () => open(r.idea_id) }, h("td", {}), h("td", { colspan: n + 4, class: "subt" }, r.one_liner || r.target_icp || "")),
-      h("tr", { class: "r3", onclick: () => open(r.idea_id) }, h("td", {}), h("td", {}),
-        C.map(k => h("td", { class: "num heat" + (r.failed.some(f => f.id === k) ? " fail" : ""), style: `--v:${Math.max(0, ((r.scores[k] ?? 5) - 3) / 7)}` }, fx(r.scores[k]))),
-        h("td", { colspan: 3 })))));
+  // One summary row per idea: score, title and description, the two strongest and the weakest hypothesis, verdict, saved-by and actions. All numbers are in the side panel.
+  const chip = (r, k, cls) => h("span", { class: "sch " + (r.failed.some(f => f.id === k) ? "fail" : cls), title: hyp(k)?.name || k }, short(k) + " " + fx(r.scores[k]));
+  return h("div", { class: "slist", id: "rows" }, rows.map(r => {
+    const ks = C.filter(k => r.scores[k] != null).sort((x, y) => r.scores[y] - r.scores[x]);
+    const strong = ks.slice(0, 2), weak = ks.length > 2 ? [ks[ks.length - 1]] : [];
+    const low = r.failed.map(f => f.id).filter(k => r.scores[k] != null && !strong.includes(k) && !weak.includes(k));
+    return h("article", { class: "srow idea" + (on(r) ? " on" : ""), tabindex: 0, onclick: () => open(r.idea_id), onkeydown: keyOpen(r) },
+      h("span", { class: "rk" }, r.rank),
+      h("div", { class: "sscore" }, h("b", { class: "score" }, fx(r.score)), h("i", { class: "smeter", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(0, Math.min(100, r.score || 0))}%` }))),
+      h("div", { class: "smain" }, h("b", {}, r.title), state.run === "all" ? h("span", { class: "sub" }, " · " + fmtDate(r.run_created_at)) : null, h("div", { class: "subt" }, r.one_liner || r.target_icp || "")),
+      h("div", { class: "ssig" },
+        strong.length ? h("div", {}, h("span", {}, "Strongest"), strong.map(k => chip(r, k, "up"))) : h("div", {}, h("span", {}, "No scores yet")),
+        weak.length || low.length ? h("div", {}, h("span", {}, "Weakest"), [...weak, ...low].map(k => chip(r, k, "dn"))) : null),
+      h("div", { class: "sverd" }, Verdict(r.verdict)),
+      h("div", { class: "send" }, soc() && socFor(r.idea_id).saved.length ? AvStack(socFor(r.idea_id).saved) : null, RowActions(r.idea_id, r.title)));
+  }));
 }
 function Results() {
   use("/api/social");
@@ -971,9 +975,9 @@ function SaveButtons(id, title, cls = "ab") {
   ];
 }
 function RowActions(id, title) {
-  if (!soc()) return h("td", { class: "acts" });
+  if (!soc()) return h("span", { class: "acts" });
   const sm = !!myMark(id), lm = iLike(id), n = socFor(id).liked.length, stop = fn => e => { e.stopPropagation(); fn(); };
-  return h("td", { class: "acts" },
+  return h("span", { class: "acts" },
     h("button", { class: "ib like" + (lm ? " on" : ""), "aria-pressed": String(lm), "aria-label": (lm ? "Remove your like from " : "Like ") + title, title: lm ? "Remove your like" : "Like", onclick: stop(() => toggleLike(id)) }, icon("like", lm, 17), n || ""),
     h("button", { class: "ib save" + (sm ? " on" : ""), "aria-pressed": String(sm), "aria-label": (sm ? "Remove your bookmark from " : "Save ") + title, title: sm ? "Remove your bookmark" : "Save", onclick: stop(() => toggleSave(id, title)) }, icon("saved", sm, 17)));
 }
