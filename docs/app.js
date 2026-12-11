@@ -1018,7 +1018,7 @@ function SavedCard(r, rk, S) {
       r.target_icp ? h("span", { class: "const" }, h("span", {}, "For"), r.target_icp) : null, (r.tags || []).map(t => h("span", { class: "tag" }, t))),
     h("div", { class: "sc-social" }, h("div", { class: "by" }, AvStack(saved), h("span", {}, "Saved by " + saved.map(x => `${userOf(x.user).id === S.me.id ? "you" : userOf(x.user).name} ${ago(x.created_at)}`).join(" and "))),
       h("span", { class: "grow" }), liked.length ? h("span", { class: "likes" }, "Liked by " + names(liked)) : null,
-      h("button", { class: "ab like" + (iLike(r.idea_id) ? " on" : ""), "aria-pressed": String(iLike(r.idea_id)), onclick: () => toggleLike(r.idea_id) }, icon("like", iLike(r.idea_id), 16), iLike(r.idea_id) ? "Liked" : "Like", liked.length ? " · " + liked.length : "")),
+      SaveButtons(r.idea_id, r.title)),
     MarkCols(r, S));
 }
 function NameEditor(S) {
