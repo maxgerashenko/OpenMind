@@ -319,7 +319,7 @@ function sourceIssue(x) {
 function inputState(x) {
   if (x.status !== "collected") return { tag: "not collected", line: "no source provides it yet" };
   if (!x.enabled) return { tag: "off", line: "disconnected from the dataset" };
-  if (!x.signals_with_value) return { tag: "no values yet", line: "filled in at the next crawl" };
+  if (!x.signals_with_value) return { tag: "no values", line: "filled in at the next crawl" };
   return { tag: x.per_idea ? "" : "context only", line: `in ${num(x.signals_above_zero)} of ${num(x.signals_with_value)} signals` };
 }
 function nodeBody(n) {
