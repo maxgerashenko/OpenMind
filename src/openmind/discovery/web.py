@@ -104,9 +104,11 @@ class RSSFeedCrawler(BaseCrawler):
         signals: list[RawSignal] = []
         seen_ids: set[str] = set()
 
-        for feed_url in feed_urls:
+        for i, feed_url in enumerate(feed_urls):
             if len(signals) >= limit:
                 break
+            if i:
+                await self.polite_delay()
             try:
                 resp = await client.get(
                     feed_url,

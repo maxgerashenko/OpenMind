@@ -1,7 +1,10 @@
 """Base crawler interface and text cleaning utilities."""
 
 from abc import ABC, abstractmethod
+import asyncio
 import html
+import os
+import random
 import re
 
 from bs4 import BeautifulSoup
@@ -30,6 +33,15 @@ class BaseCrawler(ABC):
         # Fetch problems from the latest crawl (HTTP 403, timeouts, ...). Crawlers keep going
         # after a failure, so this is how a failed source gets reported instead of hidden.
         self.errors: list[str] = []
+
+    async def polite_delay(self) -> None:
+        """Pause between repeated requests to the same site (seconds from OPENMIND_REQUEST_DELAY, default 2)."""
+        try:
+            base = float(os.environ.get("OPENMIND_REQUEST_DELAY", "2"))
+        except ValueError:
+            base = 2.0
+        if base > 0:
+            await asyncio.sleep(base + random.uniform(0, base / 2))
 
     def note_error(self, exc: object) -> None:
         self.errors.append(str(exc)[:300] or exc.__class__.__name__)

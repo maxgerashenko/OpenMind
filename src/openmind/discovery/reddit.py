@@ -84,9 +84,11 @@ class RedditCrawler(BaseCrawler):
         signals: list[RawSignal] = []
         seen_ids: set[str] = set()
 
-        for sub in targets:
+        for i, sub in enumerate(targets):
             if len(signals) >= limit:
                 break
+            if i:
+                await self.polite_delay()
             url = f"{API_BASE}/r/{sub}/search" if sub else f"{API_BASE}/search"
             params = {
                 "q": query,

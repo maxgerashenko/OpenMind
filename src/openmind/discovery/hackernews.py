@@ -46,7 +46,9 @@ class HackerNewsCrawler(BaseCrawler):
             ),
         ]
 
-        for params, quota in search_batches:
+        for i, (params, quota) in enumerate(search_batches):
+            if i:
+                await self.polite_delay()
             batch_start = len(signals)
             try:
                 resp = await client.get(
