@@ -80,3 +80,12 @@ async def test_wordpress_reviews_from_feed():
 def test_parse_wp_feed():
     items = parse_wp_reviews_feed(WP_FEED)
     assert [i["author"] for i in items] == ["joe", ""]
+
+
+def test_reviews_migration_matches_seed_rows():
+    from pathlib import Path
+    from openmind.sources import REVIEWS_SEED_ROWS
+
+    sql = (Path(__file__).resolve().parent.parent / "migrations" / "0006_reviews_sources.sql").read_text()
+    for row in REVIEWS_SEED_ROWS:
+        assert f"VALUES ('{row[0]}'," in sql
