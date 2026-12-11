@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     d1_api_token: str = ""
     user_agent: str = "OpenMindBot/0.1 (business idea discovery research)"
     request_timeout: float = 20.0
+    # Minimum pause (seconds) between two requests to the same site; up to 2 s random extra is added.
+    request_delay: float = 1.0
     # Reddit official API (app of type "script", read-only). Both empty = Reddit not connected.
     reddit_client_id: str = ""
     reddit_client_secret: str = ""

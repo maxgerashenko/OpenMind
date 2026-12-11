@@ -1,8 +1,11 @@
 """Base crawler interface and text cleaning utilities."""
 
+import asyncio
 from abc import ABC, abstractmethod
 import html
+import random
 import re
+import time
 
 from bs4 import BeautifulSoup
 import httpx
@@ -17,6 +20,35 @@ def clean_html_text(raw_html: str) -> str:
     text = BeautifulSoup(raw_html, "html.parser").get_text(separator=" ")
     text = html.unescape(text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+class PoliteClient(httpx.AsyncClient):
+    """HTTP client that spaces out requests to the same host.
+
+    Each request to a host waits until at least `delay` seconds (plus up to `jitter` random
+    seconds) have passed since the previous request to that host. Different hosts do not wait
+    for each other. delay=0 turns it off.
+    """
+
+    def __init__(self, *args: object, delay: float = 1.0, jitter: float = 2.0, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        self._delay = max(0.0, delay)
+        self._jitter = max(0.0, jitter)
+        self._next_ok: dict[str, float] = {}
+        self._lock = asyncio.Lock()
+
+    async def send(self, request: httpx.Request, **kwargs: object) -> httpx.Response:
+        if self._delay > 0:
+            host = request.url.host
+            # Reserve the next slot under the lock, then sleep outside it so other hosts go on.
+            async with self._lock:
+                now = time.monotonic()
+                start = max(now, self._next_ok.get(host, 0.0))
+                self._next_ok[host] = start + self._delay + random.uniform(0, self._jitter)
+            wait = start - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+        return await super().send(request, **kwargs)
 
 
 class BaseCrawler(ABC):
