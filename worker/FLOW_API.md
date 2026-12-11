@@ -290,3 +290,8 @@ New inputs these three need (computed at crawl, see `src/openmind/flow.py`): `po
 complaint, 0 unclear, -1 promo, from the title only), `post_age_years` (Hacker News and Reddit only; newest linked
 post), `threads` (distinct post links behind an idea). `community` (already stored per idea as a count) is
 the number of distinct communities. `backfill-inputs` fills them for past runs at the next crawl.
+
+## Linked real apps (`GET /api/ideas/:id`)
+
+Added fields: `linked_apps[]` (`kind` existing_app | for_sale_listing, `name`, `url`, `source`, `method` launch_post | listing_keywords, `confidence` 0-1, `reason`, `matched_terms`, `details` with listing price/revenue/profit when known), `linked_apps_checked` (false = not checked yet, true with empty list = checked, none found) and `listings_considered`.
+Stored in D1 tables `idea_matches` and `idea_match_checks` (migrations/0004_idea_matches.sql). Matching rules: `src/openmind/matching.py`. Context only: never feeds hypothesis scores or boards.

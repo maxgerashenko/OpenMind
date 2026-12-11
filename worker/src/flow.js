@@ -331,10 +331,12 @@ export async function getIdea(db, ideaId, params) {
   if (!idea) throw new ApiError(404, "idea not found");
   const run = runs.find(r => r.id === idea.run_id);
   const board = pickBoard(boards, params.get("board") ?? run?.preset_id ?? null);
-  const [inputRows, pp, flow] = await Promise.all([
+  const [inputRows, pp, flow, matchRows, matchCheck] = await Promise.all([
     all(db, "SELECT input_id, value_num, value_text FROM idea_inputs WHERE idea_id = ?", ideaId),
     all(db, "SELECT signal_ids_json FROM pain_points WHERE id = ?", idea._pain_point_id),
     all(db, "SELECT scoring_mode, connections_json FROM run_flow WHERE run_id = ?", idea.run_id),
+    all(db, "SELECT * FROM idea_matches WHERE idea_id = ? ORDER BY confidence DESC, app_name", ideaId),
+    all(db, "SELECT listings_considered, checked_at FROM idea_match_checks WHERE idea_id = ?", ideaId),
   ]);
   const signalIds = parse(pp[0]?.signal_ids_json, []).slice(0, 20);
   const evidence = signalIds.length
@@ -359,6 +361,13 @@ export async function getIdea(db, ideaId, params) {
     inputs: inputRows.map(r => ({ id: r.input_id, label: INPUT[r.input_id]?.label ?? r.input_id, unit: INPUT[r.input_id]?.unit ?? "", value: r.value_num, detail: r.value_text })),
     inputs_recorded: inputRows.length > 0,
     evidence: evidence.map(s => ({ signal_id: s.id, source: s.source, title: s.title, url: s.url, community: s.community, upvotes: s.engagement_score, comments: s.comment_count })),
+    // Real apps this idea relates to. Each carries how it was matched and how sure that is.
+    linked_apps: matchRows.map(m => ({
+      kind: m.kind, name: m.app_name, url: m.app_url, source: m.source, method: m.method,
+      confidence: m.confidence, reason: m.reason, matched_terms: m.matched_terms, details: parse(m.details_json, {}),
+    })),
+    linked_apps_checked: matchCheck.length > 0,
+    listings_considered: matchCheck[0]?.listings_considered ?? null,
     on_boards: boards.map(b => { const e = evaluateBoard(idea.scores, b); return { id: b.id, name: b.name, score: e.score, verdict: e.verdict }; }),
   };
 }

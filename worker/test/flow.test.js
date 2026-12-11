@@ -226,6 +226,7 @@ test("GET /api/ideas/:id explains one idea", async () => {
   assert.deepEqual(body.inputs, [{ id: "pain_words", label: "Pain words", unit: "distinct keywords", value: 2, detail: "frustrated, invoice" }]);
   assert.deepEqual(body.evidence.map(e => [e.signal_id, e.upvotes]), [["sig_a", 120]]);
   assert.equal(body.on_boards.length, 5);
+  assert.deepEqual([body.linked_apps, body.linked_apps_checked], [[], false]);
   assert.equal((await api(env, "GET", "/api/ideas/missing")).status, 404);
   const old = (await api(env, "GET", "/api/ideas/idea_old")).body;
   assert.deepEqual([old.inputs_recorded, old.breakdown[0].inputs_used], [false, null]);
@@ -400,4 +401,15 @@ test("verdict rules of 2026-12-10: not assessable, unscored minimums", () => {
   const u = evaluateBoard({ pain_urgency: 9 }, board);
   assert.deepEqual([u.score, u.verdict, u.failed, u.unscored], [90, "validate_first", [], [{ id: "willingness_to_pay", min: 6 }]]);
   assert.equal(evaluate({ pain_urgency: 9 }, board).verdict, "validate_first");
+});
+
+test("GET /api/ideas/:id lists linked real apps with method and confidence", async () => {
+  const { env, sqlite } = makeEnv();
+  sqlite.prepare("INSERT INTO idea_matches VALUES ('idea_hi', 'run_2', 'sig_a', 'existing_app', 'Nichestarter', 'https://example.com/n', 'hackernews', 'launch_post', 0.9, 'because', '', '{}', '2026-12-10')").run();
+  sqlite.prepare("INSERT INTO idea_matches VALUES ('idea_hi', 'run_2', 'sig_l', 'for_sale_listing', 'Invoice app', 'https://example.com/l', 'microns', 'listing_keywords', 0.45, 'weak', 'invoice, billing', '{\"revenue\":1200}', '2026-12-10')").run();
+  sqlite.prepare("INSERT INTO idea_match_checks VALUES ('idea_hi', 'run_2', 1, 4, 2, '2026-12-10')").run();
+  const body = (await api(env, "GET", "/api/ideas/idea_hi")).body;
+  assert.equal(body.linked_apps_checked, true);
+  assert.deepEqual(body.linked_apps.map(a => [a.name, a.method, a.confidence]), [["Nichestarter", "launch_post", 0.9], ["Invoice app", "listing_keywords", 0.45]]);
+  assert.equal(body.linked_apps[1].details.revenue, 1200);
 });

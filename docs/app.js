@@ -573,6 +573,11 @@ function IdeaPane(id, head) {
     h("h3", {}, "Evidence"),
     d.evidence.length ? h("ul", { class: "ev" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}`))))
       : i.source_urls?.length ? h("ul", { class: "ev" }, i.source_urls.map(u => h("li", {}, ext(u)))) : h("p", { class: "sub" }, "No linked posts."),
+    h("h3", {}, "Real apps linked to this idea"),
+    d.linked_apps?.length ? h("ul", { class: "ev" }, d.linked_apps.map(a => h("li", {}, ext(a.url, a.name),
+      h("span", { class: "sub" }, ` · ${a.kind === "existing_app" ? "existing app" : "for sale"} · ${source(a.source)?.name || a.source} · ${a.method === "launch_post" ? "from the launch post" : "shared words"} · ${Math.round(a.confidence * 100)}% sure`),
+      h("p", { class: "sub" }, a.reason + (a.matched_terms ? " Shared: " + a.matched_terms + "." : "") + ["asking_price", "revenue", "net_profit"].filter(k => a.details?.[k] != null).map(k => ` ${k.replace("_", " ")}: $${num(a.details[k])}.`).join("")))))
+      : h("p", { class: "sub" }, d.linked_apps_checked ? "No real app found for this idea" + (d.listings_considered ? ` (${d.listings_considered} for-sale listings compared).` : ". No for-sale listings were crawled in its run.") : "Not checked yet. Links are made at the next crawl."),
     h("h3", {}, "On every board"),
     h("ul", { class: "livel" }, d.on_boards.map(o => h("li", {}, h("span", {}, o.name), h("span", { class: "vi " + o.verdict, title: VERD[o.verdict] }, ICON[o.verdict]), h("b", {}, fx(o.score))))));
 }
