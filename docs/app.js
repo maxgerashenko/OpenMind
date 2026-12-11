@@ -547,7 +547,7 @@ function BoardPane(id, head) {
   };
   return h("aside", { class: "pane" }, head("Board", b.name), h("p", { class: "sub" }, b.description),
     h("p", { class: "sub" }, (saved.is_builtin ? "Built-in board, read-only. Changes are saved as a custom copy." : "Custom board.") + (b.target_builder ? " For: " + b.target_builder + "." : "")),
-    h("div", { class: "pact" }, h("button", { class: "btn", onclick: () => { state.board = id; state.view = "boards"; state.sel = null; render(); } }, "Show ranked ideas"),
+    h("div", { class: "pact" }, h("button", { class: "btn", onclick: () => { state.board = id; state.view = "boards"; state.sel = null; render(); } }, "Open in Boards"),
       h("button", { class: "btn ghost", onclick: () => { delete state.drafts[id]; toast(b.name + " reset to its saved weights."); } }, "Reset weights")),
     h("p", { class: "warn", id: "dirty", hidden: !dirty }, "Unsaved changes. The ranking below is a preview."),
     h("h3", {}, "Hypothesis weights"), h("p", { class: "sub" }, "Drag to rebalance. Weights always add up to 100%."),
