@@ -1182,10 +1182,14 @@ addEventListener("keydown", e => {
 // unsaved, liked or renamed) is /api/social fetched again, and the page redraws in place.
 // Nothing is polled in a hidden tab; coming back to the tab checks at once. A redraw is held back
 // while you are typing in a field, so a note you are writing is never lost.
-const poll = { version: null, timer: null, busy: false, held: false };
+// If nobody touches the page for 5 minutes (opened and left), polling pauses; the next click, key,
+// scroll or touch resumes it with an immediate check.
+const IDLE_MS = 5 * 60 * 1000;
+const poll = { version: null, timer: null, busy: false, held: false, last: Date.now(), paused: false };
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
 async function liveCheck() {
   clearTimeout(poll.timer);
+  if (state.auth === "in" && Date.now() - poll.last > IDLE_MS) { poll.paused = true; return; }
   if (poll.busy || state.auth !== "in" || document.hidden) return liveSchedule();
   poll.busy = true;
   try {
@@ -1202,6 +1206,10 @@ function liveSchedule() { clearTimeout(poll.timer); if (state.auth === "in") pol
 // My own writes already refetch, so remember the new fingerprint instead of redrawing twice.
 function liveSync() { poll.version = null; liveCheck(); }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && state.auth === "in") liveCheck(); });
+for (const ev of ["pointerdown", "pointermove", "keydown", "scroll", "touchstart"]) document.addEventListener(ev, () => {
+  poll.last = Date.now();
+  if (poll.paused && state.auth === "in") { poll.paused = false; liveCheck(); }
+}, { passive: true, capture: true });
 
 /* ---------- Google sign-in: nothing is shown until an allowed account signs in ---------- */
 function signOut(expired) {
