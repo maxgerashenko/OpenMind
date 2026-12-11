@@ -574,6 +574,15 @@ function BoardPane(id, head) {
           : h("button", { class: "btn ghost danger", onclick: () => { state.confirm = "board:" + id; render(); } }, "Delete board"))) : h("p", { class: "note" }, "View-only account."));
 }
 
+// Top of the description: where the idea came from, and the real app if one is linked.
+function linkLines(d, i) {
+  const ev = d.evidence?.[0], src = ev ? { url: ev.url, label: ev.title || "Source post", by: source(ev.source)?.name || ev.source } : i.source_urls?.[0] ? { url: i.source_urls[0], label: "Source post" } : null;
+  const app = d.linked_apps?.[0];
+  if (!src && !app) return null;
+  return h("p", { class: "toplinks" },
+    src ? h("span", {}, h("b", {}, "Source: "), ext(src.url, src.label), src.by ? h("span", { class: "sub" }, " · " + src.by) : null) : null,
+    app ? h("span", {}, h("b", {}, "App: "), ext(app.url, app.name), h("span", { class: "sub" }, app.kind === "existing_app" ? " · existing app" : " · for sale")) : null);
+}
 function IdeaPane(id, head) {
   use("/api/social");
   const b = board(), c = use(`/api/ideas/${encodeURIComponent(id)}?board=${encodeURIComponent(b.id)}`);
@@ -583,6 +592,7 @@ function IdeaPane(id, head) {
   const ev = b.draft ? evaluate(i.scores, b) : { score: i.score, verdict: i.verdict, failed: i.failed, unscored: i.unscored || [], not_assessable: i.not_assessable || [], breakdown: d.breakdown };
   const meta = Object.fromEntries(d.breakdown.map(x => [x.id, x]));
   return h("aside", { class: "pane wide" }, head("Idea", i.title), i.target_icp ? h("p", { class: "sub" }, h("b", {}, "For: "), i.target_icp) : null, h("p", {}, i.one_liner),
+    linkLines(d, i),
     h("div", { class: "scoreline" }, h("b", { class: "bigscore" }, fx(ev.score)), h("span", { class: "sub" }, `of 100 on ${b.name}${b.draft ? " (unsaved weights)" : ""}`), Verdict(ev.verdict)),
     soc() ? h("div", { class: "pact" }, SaveButtons(i.idea_id, i.title)) : null, SocialLists(i.idea_id),
     ev.not_assessable.length ? h("div", { class: "warn" }, whyNot(ev.not_assessable)) : null,

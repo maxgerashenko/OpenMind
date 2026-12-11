@@ -285,3 +285,5 @@ table.rank.two tbody.idea tr{cursor:pointer}table.rank.two tbody.idea td{border-
 
 table.rank.two .subt{color:var(--muted);font-size:.82rem;line-height:1.3;padding-top:0;padding-bottom:.3rem}table.rank.two tr.r1 td{padding-bottom:.05rem}table.rank.two tr.r3 td{padding-top:.1rem;padding-bottom:.6rem}
 table.rank.two tr.r3 td.heat{border-radius:4px;font-size:.85rem}
+
+.toplinks{display:flex;flex-direction:column;gap:.2rem;font-size:.88rem;margin:.2rem 0 .6rem}.toplinks a{overflow-wrap:anywhere}
