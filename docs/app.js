@@ -120,7 +120,7 @@ async function loadFlow() {
 async function reload() { cache.forEach(c => { c.stale = true; }); await loadFlow(); render(); }
 // One write: call the API, show what happened, refresh the canvas.
 async function write(fn, okMsg, undo) {
-  try { const r = await fn(); await reload(); toast(typeof okMsg === "function" ? okMsg(r) : okMsg, undo); return r; }
+  try { const r = await fn(); await reload(); liveSync(); toast(typeof okMsg === "function" ? okMsg(r) : okMsg, undo); return r; }
   catch (e) { await reload(); toast(e.message); return null; }
 }
 
@@ -1167,9 +1167,35 @@ addEventListener("keydown", e => {
   }
 });
 
+/* ---------- Live saves and likes: poll a tiny fingerprint while the tab is visible ---------- */
+// Every 15 s the site asks /api/social/version. Only when it changed (the other person saved,
+// unsaved, liked or renamed) is /api/social fetched again, and the page redraws in place.
+// Nothing is polled in a hidden tab; coming back to the tab checks at once. A redraw is held back
+// while you are typing in a field, so a note you are writing is never lost.
+const poll = { version: null, timer: null, busy: false, held: false };
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+async function liveCheck() {
+  clearTimeout(poll.timer);
+  if (poll.busy || state.auth !== "in" || document.hidden) return liveSchedule();
+  poll.busy = true;
+  try {
+    const { version } = await api("GET", "/api/social/version");
+    if (poll.version === null) poll.version = version;
+    else if (version !== poll.version) {
+      if (typing()) poll.held = true;   // try again at the next check
+      else { poll.version = version; poll.held = false; const c = cache.get("/api/social"); if (c) { c.stale = true; render(); } }
+    }
+  } catch { /* offline or signed out: try again later */ }
+  poll.busy = false; liveSchedule();
+}
+function liveSchedule() { clearTimeout(poll.timer); if (state.auth === "in") poll.timer = setTimeout(liveCheck, 15000); }
+// My own writes already refetch, so remember the new fingerprint instead of redrawing twice.
+function liveSync() { poll.version = null; liveCheck(); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state.auth === "in") liveCheck(); });
+
 /* ---------- Google sign-in: nothing is shown until an allowed account signs in ---------- */
 function signOut(expired) {
-  clearTimeout(crawl.timer); crawl.info = null; crawl.open = false;
+  clearTimeout(crawl.timer); clearTimeout(poll.timer); poll.version = null; crawl.info = null; crawl.open = false;
   idToken = ""; state.auth = "out"; state.email = ""; flow = null; cache.clear(); state.drafts = {};
   localStorage.removeItem("om_id_token");
   if (window.google?.accounts?.id) { if (expired === true) google.accounts.id.prompt(); else google.accounts.id.disableAutoSelect(); }
@@ -1187,7 +1213,7 @@ async function refreshAuth() {
   if (!ok) { idToken = ""; localStorage.removeItem("om_id_token"); state.auth = "out"; return render(); }
   state.auth = "in"; state.denied = false; render();
   await loadFlow(); render();
-  loadCrawl();
+  loadCrawl(); liveCheck();
 }
 function initAuth() {
   if (!CLIENT_ID || !API_URL) return render();

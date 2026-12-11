@@ -132,3 +132,19 @@ test("CORS preflight allows PUT and DELETE from the Pages origin (the browser bl
     for (const m of ["GET", "PUT", "POST", "PATCH", "DELETE"]) assert.ok(methods.includes(m), `${path} ${m}`);
   }
 });
+
+test("the social version changes when anyone saves, likes, unsaves or renames, and is locked", async () => {
+  const { env } = makeEnv();
+  assert.equal((await api(env, "GET", "/api/social/version", undefined, null)).status, 401);
+  assert.equal((await api(env, "GET", "/api/social/version", undefined, STRANGER)).status, 401);
+  const v = async () => (await api(env, "GET", "/api/social/version", undefined, MAX)).body.version;
+  const seen = [await v()];
+  assert.equal(await v(), seen[0], "unchanged data gives the same version");
+  for (const step of [
+    () => api(env, "PUT", "/api/saved/idea_a", {}, FRIEND),
+    () => api(env, "PUT", "/api/likes/idea_b", undefined, FRIEND),
+    () => api(env, "PUT", "/api/profile", { display_name: "Sam" }, FRIEND),
+    () => api(env, "DELETE", "/api/likes/idea_b", undefined, FRIEND),
+    () => api(env, "DELETE", "/api/saved/idea_a", undefined, FRIEND),
+  ]) { await step(); const n = await v(); assert.ok(!seen.slice(-1).includes(n), "version moved"); seen.push(n); }
+});

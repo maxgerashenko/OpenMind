@@ -303,6 +303,7 @@ Per-user rows in D1 (`migrations/0005_saved_ideas.sql`, idempotent, additive): `
 | Method and path | What it does |
 | --- | --- |
 | `GET /api/social` | `{ me, users, ideas: { idea_id: { saved: [{ user, created_at, updated_at, note, labels, links }], liked: [{ user, created_at }] } } }` for everyone on the allowlist |
+| `GET /api/social/version` | `{ version }`: a short fingerprint of all bookmarks, likes and display names. The site polls it every 15 seconds while the tab is visible and fetches `/api/social` only when it changed. |
 | `PUT /api/saved/:idea_id` | Save, or update my `note` (text, 2000), `labels` (up to 8, 30 chars) and `links` (up to 10, `{ title, url }`, http(s) only). Fields left out are kept. Keeps the first save date |
 | `DELETE /api/saved/:idea_id` | Remove my bookmark only |
 | `PUT` / `DELETE /api/likes/:idea_id` | Like or un-like as me |

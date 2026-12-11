@@ -7,7 +7,7 @@ import presetData from "./presets.json" with { type: "json" };
 import { authorize } from "./auth.js";
 import { createCustom, deleteCustom, updateCustom } from "./custom.js";
 import { CrawlError, getCrawlStatus, startCrawl } from "./crawl.js";
-import { deleteBookmark, deleteLike, getSocial, putBookmark, putLike, putProfile } from "./saved.js";
+import { deleteBookmark, deleteLike, getSocial, getSocialVersion, putBookmark, putLike, putProfile } from "./saved.js";
 import { handleRunner } from "./runner.js";
 import methodology from "./methodology.json" with { type: "json" };
 import {
@@ -292,6 +292,7 @@ export default {
       }
       if (pathname === "/api/crawl/status") return json(await getCrawlStatus(env, fetchImpl, env.DB), 200, noStore);
       if (pathname === "/api/flow") return json({ ...(await getFlow(env.DB)), generated_at: new Date().toISOString() }, 200, noStore);
+      if (pathname === "/api/social/version") { await authorize(request, env, fetchImpl); return json(await getSocialVersion(env.DB), 200, noStore); }
       if (pathname === "/api/social") return json({ ...(await getSocial(env.DB, env, await authorize(request, env, fetchImpl))), generated_at: new Date().toISOString() }, 200, noStore);
       if (pathname === "/api/boards") return json(await getBoards(env.DB), 200, noStore);
       if (pathname === "/api/results") return json({ ...(await getResults(env.DB, url.searchParams)), generated_at: new Date().toISOString() }, 200, noStore);
