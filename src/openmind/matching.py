@@ -24,7 +24,7 @@ from openmind.models import BusinessIdea, PainPoint, RawSignal, SignalKind
 METHOD_LAUNCH_POST = "launch_post"
 METHOD_LISTING_KEYWORDS = "listing_keywords"
 # Bump when the rules change so old checks can be recomputed.
-MATCH_VERSION = 1
+MATCH_VERSION = 2
 
 MAX_LISTING_MATCHES = 3
 MIN_SHARED_WORDS = 2
@@ -108,6 +108,7 @@ def match_idea(
     linked_signals: list[RawSignal],
     listings: list[RawSignal],
     query: str = "",
+    promo_signals: list[RawSignal] | None = None,
 ) -> list[dict[str, Any]]:
     """Real apps this idea relates to. Each row is stored as-is in `idea_matches`."""
     rows: list[dict[str, Any]] = []
@@ -127,13 +128,31 @@ def match_idea(
         pain_point.title if pain_point else "", pain_point.summary if pain_point else "",
         idea.problem_statement, idea.solution_concept, idea.target_icp,
     ])) - _words(query)
+    # Launch posts are kept out of the posts an idea is built from (they are not user voice),
+    # so they are linked by shared words instead, with confidence capped like listings.
+    promo_rows: list[tuple[int, dict[str, Any]]] = []
+    for sig in promo_signals or []:
+        found = _product_name(sig.title)
+        shared = sorted(idea_words & _words(f"{sig.title} {sig.body}"))
+        if not found or len(shared) < MIN_SHARED_WORDS:
+            continue
+        name, _, _ = found
+        promo_rows.append((len(shared), {
+            "signal_id": sig.id, "kind": "existing_app", "app_name": name, "app_url": sig.url,
+            "source": sig.source.value, "method": METHOD_LAUNCH_POST, "confidence": _confidence(len(shared)),
+            "reason": f"A launch post announces this product and shares {len(shared)} distinctive words with the idea. Weak hint: check it by hand.",
+            "matched_terms": ", ".join(shared[:12]), "details": {"post_title": sig.title},
+        }))
+    promo_rows.sort(key=lambda t: (-t[0], t[1]["app_url"]))
+    rows += [r for _, r in promo_rows[:MAX_LISTING_MATCHES]]
+
     scored: list[tuple[int, float, dict[str, Any]]] = []
     for lst in listings:
         meta = lst.metadata
         shared = sorted(idea_words & _words(f"{lst.title} {meta.get('niche', '')} {lst.body}"))
         if len(shared) < MIN_SHARED_WORDS:
             continue
-        details = {k: meta[k] for k in ("niche", "monetization", "asking_price", "net_profit", "revenue", "multiple") if meta.get(k) is not None}
+        details = {k: meta[k] for k in ("niche", "monetization", "asking_price", "net_profit", "revenue", "ttm_revenue", "multiple") if meta.get(k) is not None}
         scored.append((len(shared), lst.engagement_score, {
             "signal_id": lst.id, "kind": "for_sale_listing", "app_name": lst.title, "app_url": lst.url,
             "source": lst.source.value, "method": METHOD_LISTING_KEYWORDS, "confidence": _confidence(len(shared)),

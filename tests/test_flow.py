@@ -184,9 +184,14 @@ def test_connections_from_edges():
 
 class _Posts(BaseCrawler):
     source_type = SourceType.HACKER_NEWS
+    id_prefix = ""
 
     async def crawl(self, client: httpx.AsyncClient, query: str, limit: int = 15, **kwargs: object):
-        return [_post(), _post(external_id="p2", url="https://news.ycombinator.com/item?id=2", title="Wish billing was automated")]
+        p = self.id_prefix
+        return [
+            _post(external_id=f"{p}p1", url=f"https://news.ycombinator.com/item?id={p}1"),
+            _post(external_id=f"{p}p2", url=f"https://news.ycombinator.com/item?id={p}2", title="Wish billing was automated"),
+        ]
 
 
 class _Listings(BaseCrawler):
@@ -215,9 +220,11 @@ class _Crashes(BaseCrawler):
         raise RuntimeError("boom")
 
 
-def _crawlers():
+def _crawlers(id_prefix=""):
+    posts = _Posts("T")
+    posts.id_prefix = id_prefix  # a later crawl sees new posts (already-stored ones are skipped)
     return {
-        SourceType.HACKER_NEWS: _Posts("T"), SourceType.MICRONS: _Listings("T"),
+        SourceType.HACKER_NEWS: posts, SourceType.MICRONS: _Listings("T"),
         SourceType.REDDIT: _Blocked("T"), SourceType.WEB_SEARCH: _Crashes("T"),
         SourceType.RSS: _Empty("T"),
     }
@@ -288,7 +295,7 @@ async def test_a_disconnected_input_changes_the_next_run_and_survives_reseeding(
 
     db = Database(path)  # schema init + seed run again; the removed connection must stay removed
     assert "budget_words" not in db.get_hypothesis_connections()["willingness_to_pay"]
-    after = await run_discovery_pipeline(req, db=db, settings=settings, crawlers=_crawlers())
+    after = await run_discovery_pipeline(req, db=db, settings=settings, crawlers=_crawlers('n'))
 
     def wtp(run):
         return {cs.criterion_id: cs.score for cs in db.get_ideas(run.id)[0].criterion_scores}["willingness_to_pay"]

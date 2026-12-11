@@ -28,19 +28,26 @@ class HackerNewsCrawler(BaseCrawler):
         signals: list[RawSignal] = []
         seen_ids: set[str] = set()
 
+        # Each batch gets its own share of the limit. Before, the story batch asked for the
+        # whole limit and filled it, so the Ask HN and comment batches never ran.
+        ask_quota = max(1, limit // 4)
+        comment_quota = max(1, limit // 4)
+        story_quota = max(1, limit - ask_quota - comment_quota)
         search_batches = [
-            {"query": query, "tags": "story", "hitsPerPage": limit},
-            {"query": f"{query}", "tags": "ask_hn", "hitsPerPage": max(5, limit // 2)},
-            {
-                "query": f"{query} frustrated OR alternative OR manual OR painful",
-                "tags": "comment",
-                "hitsPerPage": max(5, limit // 2),
-            },
+            ({"query": query, "tags": "story", "hitsPerPage": story_quota}, story_quota),
+            ({"query": query, "tags": "ask_hn", "hitsPerPage": ask_quota}, ask_quota),
+            (
+                {
+                    "query": f"{query} frustrated OR alternative OR manual OR painful",
+                    "tags": "comment",
+                    "hitsPerPage": comment_quota,
+                },
+                comment_quota,
+            ),
         ]
 
-        for params in search_batches:
-            if len(signals) >= limit:
-                break
+        for params, quota in search_batches:
+            batch_start = len(signals)
             try:
                 resp = await client.get(
                     HN_SEARCH_URL,
@@ -99,7 +106,7 @@ class HackerNewsCrawler(BaseCrawler):
                         metadata={"is_comment": is_comment},
                     )
                 )
-                if len(signals) >= limit:
+                if len(signals) - batch_start >= quota or len(signals) >= limit:
                     break
 
         return signals
