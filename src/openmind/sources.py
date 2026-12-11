@@ -83,6 +83,26 @@ MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
 ]
 SEED_ROWS += MARKETPLACE_SEED_ROWS
 
+_REV_AT = "2026-12-11T07:00:00+00:00"
+_REVIEW_TERMS = ["invoicing", "appointment booking", "inventory management", "bookkeeping"]
+
+# App-review sources: low-star reviews (1-3 stars) of apps/plugins found by search term. They are
+# real user voice, so they feed pain-point extraction like community posts. Edit search_terms,
+# app_ids / plugin_slugs and max_stars in config.
+REVIEWS_SEED_ROWS: list[tuple[Any, ...]] = [
+    ("applereviews", "Apple App Store reviews",
+     "Low-star (1-3) customer reviews of apps found by search term, from Apple's public iTunes Search "
+     "API and customer-reviews feed. Real user complaints; stored raw with star rating and app name.",
+     "https://apps.apple.com/", 1,
+     json.dumps({"search_terms": _REVIEW_TERMS, "country": "us", "max_stars": 3, "apps_per_term": 3}), _REV_AT),
+    ("wordpressreviews", "WordPress plugin reviews",
+     "Low-star (1-3) reviews of WordPress.org plugins found by search term, from the public plugin "
+     "directory API and each plugin's reviews feed. Real user complaints; stored raw.",
+     "https://wordpress.org/plugins/", 1,
+     json.dumps({"search_terms": _REVIEW_TERMS, "max_stars": 3, "plugins_per_term": 3}), _REV_AT),
+]
+SEED_ROWS += REVIEWS_SEED_ROWS
+
 
 class Source(BaseModel):
     id: str

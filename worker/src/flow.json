@@ -234,7 +234,9 @@
         "hackernews",
         "reddit",
         "web",
-        "rss"
+        "rss",
+        "applereviews",
+        "wordpressreviews"
       ],
       "read_from": "post title and text",
       "status": "collected",
@@ -250,7 +252,9 @@
         "hackernews",
         "reddit",
         "web",
-        "rss"
+        "rss",
+        "applereviews",
+        "wordpressreviews"
       ],
       "read_from": "post title and text",
       "status": "collected",
@@ -294,7 +298,9 @@
         "hackernews",
         "reddit",
         "web",
-        "rss"
+        "rss",
+        "applereviews",
+        "wordpressreviews"
       ],
       "read_from": "subreddit, forum or site of the post",
       "status": "collected",
@@ -341,7 +347,9 @@
       "per_idea": true,
       "provided_by": [
         "hackernews",
-        "reddit"
+        "reddit",
+        "applereviews",
+        "wordpressreviews"
       ],
       "read_from": "the date the post was published (Hacker News, Reddit)",
       "status": "collected",
@@ -406,6 +414,12 @@
     }
   ],
   "source_provides": {
+    "applereviews": [
+      "pain_words",
+      "budget_words",
+      "community",
+      "post_age_years"
+    ],
     "businessesforsale": [],
     "buymicrostartups": [
       "revenue",
@@ -459,6 +473,12 @@
       "post_type",
       "threads",
       "community"
+    ],
+    "wordpressreviews": [
+      "pain_words",
+      "budget_words",
+      "community",
+      "post_age_years"
     ]
   }
 }

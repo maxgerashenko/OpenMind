@@ -135,6 +135,9 @@ SOURCE_PROVIDES: dict[str, list[str]] = {
     "web": _POST + ["community"],
     "rss": _POST + ["community"],
     "podcast": ["money_mentioned"],
+    # Low-star app/plugin reviews: real user voice. "$ mentioned" is deliberately not listed.
+    "applereviews": ["pain_words", "budget_words", "community", "post_age_years"],
+    "wordpressreviews": ["pain_words", "budget_words", "community", "post_age_years"],
     "empireflippers": ["revenue", "capital"],
     "businessesforsale": [],  # the page exposes titles only (profit sometimes, never revenue/price)
     "microns": ["revenue", "capital"],
