@@ -43,7 +43,7 @@ const state = {
   view: "flow", sel: null, selEdge: null, board: null,
   pos: loadPos(), drafts: {}, copyName: {},
   adding: false, confirm: null, toast: null, undo: null, q: "", run: "latest", verdict: "",
-  fUser: "all", fSaved: false, fLiked: false, sFilter: "all", sSort: "recent", confirmUnsave: null, nameEdit: false,
+  fUser: "all", fSaved: false, fLiked: false, sFilter: "all", sSort: "recent", confirmUnsave: null, nameEdit: false, editing: {},
 };
 let flow = null, flowError = null;
 let idToken = sessionStorage.getItem("om_id_token") || "";
@@ -866,6 +866,7 @@ const SIC = {
   saved: '<path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.2L5.5 21V4.5a1 1 0 0 1 1-1z"/>',
   like: '<path d="M12 20.5s-7.5-4.6-7.5-10.3A4.2 4.2 0 0 1 12 7.6a4.2 4.2 0 0 1 7.5 2.6c0 5.7-7.5 10.3-7.5 10.3z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  edit: '<path d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"/>',
 };
 function icon(name, filled, size = 22) {
   const el = s("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: filled ? "currentColor" : "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
@@ -971,19 +972,25 @@ function SocialFilters() {
 function MarkCols(r, S) {
   const id = r.idea_id, saved = socFor(id).saved, mine = saved.find(x => x.user === S.me.id);
   const ordered = [...(mine ? [mine] : []), ...saved.filter(x => x.user !== S.me.id)];
-  const readOnly = x => h("div", { class: "ucol" }, UHead(x),
-    x.labels.length ? h("div", {}, h("h4", {}, "Labels"), x.labels.map(t => h("span", { class: "tag" }, t))) : null,
-    x.note ? h("div", {}, h("h4", {}, userOf(x.user).name + "’s note"), h("blockquote", {}, x.note)) : null,
-    x.links.length ? h("div", {}, h("h4", {}, userOf(x.user).name + "’s links"), LinkList(x.links)) : h("p", { class: "none" }, !x.note && !x.labels.length ? "No note, labels or links yet." : ""));
-  const UHead = x => { const u = userOf(x.user); return h("div", { class: "uh" }, Av(u, "lg"), h("div", {}, h("b", {}, u.name + (u.id === S.me.id ? " (you)" : "")), h("small", {}, "Saved " + ago(x.created_at)))); };
+  const readOnly = x => {
+    const me = x.user === S.me.id, who = me ? "Your" : userOf(x.user).name + "’s";
+    return h("div", { class: "ucol" }, UHead(x, me),
+      x.labels.length ? h("div", {}, h("h4", {}, "Labels"), x.labels.map(t => h("span", { class: "tag" }, t))) : null,
+      x.note ? h("div", {}, h("h4", {}, who + " note"), h("blockquote", {}, x.note)) : null,
+      x.links.length ? h("div", {}, h("h4", {}, who + " links"), LinkList(x.links)) : null,
+      !x.note && !x.labels.length && !x.links.length ? h("p", { class: "none" }, me ? "Nothing added yet. Use the pencil to add a note, labels or links." : "No note, labels or links yet.") : null);
+  };
+  const UHead = (x, mineHead) => { const u = userOf(x.user); return h("div", { class: "uh" }, Av(u, "lg"), h("div", {}, h("b", {}, u.name + (u.id === S.me.id ? " (you)" : "")), h("small", {}, "Saved " + ago(x.created_at))),
+    mineHead ? [h("span", { class: "grow" }), h("button", { class: "ib", "aria-label": "Edit your note, labels and links", title: "Edit", onclick: () => { state.editing[id] = true; render(); } }, icon("edit", false, 16)),
+      h("button", { class: "btn sm ghost", onclick: () => askUnsave(id, r.title) }, "Remove my bookmark")] : null); };
   const editable = x => {
     const labelIn = h("input", { type: "text", maxlength: 30, placeholder: "Add a label, e.g. talk to users", "aria-label": "New label" });
     const lt = h("input", { type: "text", maxlength: 80, placeholder: "Link title", "aria-label": "Link title" }), lu = h("input", { type: "url", maxlength: 300, placeholder: "https://…", "aria-label": "Link address" });
     const note = h("textarea", { maxlength: 2000, placeholder: "Why you saved it, what to check next…", "aria-label": "Your note", onblur: e => { if (e.target.value !== x.note) putMark(id, { note: e.target.value }, "Note saved."); } }, x.note);
     note.value = x.note;
     return h("div", { class: "ucol" },
-      h("div", { class: "uh" }, Av(S.me, "lg"), h("div", {}, h("b", {}, S.me.name + " (you)"), h("small", {}, "Saved " + ago(x.created_at))), h("span", { class: "grow" }),
-        h("button", { class: "btn sm ghost", onclick: () => askUnsave(id, r.title) }, "Remove my bookmark")),
+      h("div", { class: "uh" }, Av(S.me, "lg"), h("div", {}, h("b", {}, S.me.name + " (you)"), h("small", {}, "Editing")), h("span", { class: "grow" }),
+        h("button", { class: "btn sm", onclick: () => { delete state.editing[id]; render(); } }, "Done")),
       h("div", {}, h("h4", {}, "Labels"), x.labels.map(t => h("span", { class: "tag" }, t, h("button", { "aria-label": "Remove label " + t, onclick: () => putMark(id, { labels: x.labels.filter(y => y !== t) }, "Label removed.") }, "×"))),
         h("form", { class: "inl", onsubmit: e => { e.preventDefault(); const v = labelIn.value.trim(); if (v && !x.labels.includes(v)) putMark(id, { labels: [...x.labels, v] }, "Label added."); } }, labelIn, h("button", { class: "btn sm ghost" }, "Add"))),
       h("div", {}, h("h4", {}, "Your note"), note),
@@ -991,7 +998,7 @@ function MarkCols(r, S) {
         h("form", { class: "inl", onsubmit: e => { e.preventDefault(); const url = lu.value.trim(); if (!safeUrl(url)) return toast("The link must start with http:// or https://."); putMark(id, { links: [...x.links, { title: lt.value.trim(), url }] }, "Link added."); } }, lt, lu, h("button", { class: "btn sm ghost" }, "Add"))));
   };
   const ghost = !mine ? h("div", { class: "ucol ghost" }, h("p", {}, "You have not saved this idea. Your own note, labels and links go here once you do."), h("button", { class: "btn sm", onclick: () => saveIdea(id) }, "Save it too")) : null;
-  return h("div", { class: "sc-users" }, ordered.map(x => (x.user === S.me.id ? editable(x) : readOnly(x))), ghost);
+  return h("div", { class: "sc-users" }, ordered.map(x => (x.user === S.me.id && state.editing[id] ? editable(x) : readOnly(x))), ghost);
 }
 function LinkList(links, onRemove) {
   return h("ul", { class: "links" }, links.map((l, i) => h("li", {}, ext(l.url, l.title || l.url.replace(/^https?:\/\//, "")), l.title ? h("small", {}, (() => { try { return new URL(l.url).hostname; } catch { return ""; } })()) : null,
