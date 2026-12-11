@@ -122,3 +122,13 @@ test("the API never returns an email; display names are editable", async () => {
   assert.deepEqual([r.body.me.name, r.body.me.initials], ["Max", "M"]);
   assert.equal(initialsOf("anna maria lee"), "AL");
 });
+
+test("CORS preflight allows PUT and DELETE from the Pages origin (the browser blocks the call otherwise)", async () => {
+  const { env } = makeEnv();
+  for (const path of ["/api/saved/idea_a", "/api/likes/idea_a", "/api/profile"]) {
+    const r = await worker.fetch(new Request("https://w" + path, { method: "OPTIONS", headers: { Origin: ORIGIN, "Access-Control-Request-Method": "PUT" } }), env, {}, fetchKeys);
+    assert.equal(r.status, 204);
+    const methods = r.headers.get("Access-Control-Allow-Methods").split(/,\s*/);
+    for (const m of ["GET", "PUT", "POST", "PATCH", "DELETE"]) assert.ok(methods.includes(m), `${path} ${m}`);
+  }
+});
