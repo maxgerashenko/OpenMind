@@ -215,8 +215,9 @@ def _heuristic_extract_pain_points(
             PainPoint(
                 title=sig.title[:120],
                 summary=(
-                    f"Recurring bottleneck surfaced in {sig.community or sig.source.value} "
-                    f"around '{query}': {snippet}"
+                    # The query is left out on purpose: the idea scorer counts pain words in
+                    # this text, and a query like "pain" would count as pain evidence.
+                    f"Recurring bottleneck surfaced in {sig.community or sig.source.value}: {snippet}"
                 ),
                 target_persona=f"Practitioners in {sig.community or sig.source.value}",
                 severity=_clamp_score(score),

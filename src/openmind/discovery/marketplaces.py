@@ -110,7 +110,8 @@ class EmpireFlippersCrawler(ListingCrawler):
                     monetization=monetization.group(1) if monetization else None,
                     asking_price=parse_money(field("Price")),
                     net_profit=parse_money(field("Net Profit")),
-                    revenue=parse_money(field("Revenue")),
+                    # The card's Revenue is trailing-12-month (next to "Profit (12 ..."), not monthly.
+                    ttm_revenue=parse_money(field("Revenue")),
                     multiple=field("Multiple") or None,
                 )
             )

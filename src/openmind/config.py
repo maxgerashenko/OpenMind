@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     claude_model: str = ""
     claude_timeout: float = 300.0
 
+    # Mac runner: talks to the Worker API only (no Cloudflare token). Key lives in the Keychain.
+    runner_url: str = ""
+    runner_key: str = ""
+    # Secret the Worker must send to the Mac's local server (through the Cloudflare Tunnel).
+    trigger_key: str = ""
+
     db_path: Path = Path("data/openmind.db")
     # Cloudflare D1 (optional). When all three are set, D1 is the primary store and
     # db_path stays as the local SQLite fallback.
@@ -39,6 +45,8 @@ class Settings(BaseSettings):
     d1_api_token: str = ""
     user_agent: str = "OpenMindBot/0.1 (business idea discovery research)"
     request_timeout: float = 20.0
+    # Minimum pause (seconds) between two requests to the same site; up to 2 s random extra is added.
+    request_delay: float = 1.0
     # Reddit official API (app of type "script", read-only). Both empty = Reddit not connected.
     reddit_client_id: str = ""
     reddit_client_secret: str = ""

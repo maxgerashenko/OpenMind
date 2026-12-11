@@ -153,7 +153,7 @@ table.rank td,table.rank th{padding:.5rem .5rem}table.rank tr.on{background:var(
 .linking .node:hover{box-shadow:0 0 0 2px var(--accent)}.e.temp{stroke:var(--accent);stroke-width:2;stroke-dasharray:5 4;opacity:1}
 .hit{fill:none;stroke:transparent;stroke-width:12;pointer-events:stroke;cursor:pointer}.hit:hover{stroke:var(--bad);opacity:.35}
 .iic{display:inline-grid;place-items:center;width:1.35rem;height:1.35rem;border-radius:6px;background:color-mix(in srgb,var(--c-input) 22%,transparent);color:var(--c-input);font-weight:700;font-size:.8rem;flex:none}
-.prop{font-style:normal;font-size:.65rem;color:var(--warn);border:1px dashed currentColor;border-radius:99px;padding:0 .35rem}
+.prop{font-style:normal;font-size:.65rem;color:var(--warn);border:1px solid currentColor;border-radius:99px;padding:0 .35rem}
 .t-input.node{padding:.45rem .7rem .5rem}.t-input .nm{margin-left:1.75rem;margin-top:.05rem}
 .mini-sw .tr{width:1.7rem;height:1rem}.mini-sw .tr:after{width:.74rem;height:.74rem;left:.13rem;top:.13rem}.mini-sw input:checked+.tr:after{left:.83rem}.mini-sw input{width:1.7rem;height:1rem}
 .hint{position:absolute;left:20px;bottom:8px;margin:0;color:var(--muted);font-size:.75rem}
@@ -178,7 +178,7 @@ table.rank td,table.rank th{padding:.5rem .5rem}table.rank tr.on{background:var(
 [hidden]{display:none!important}
 .notice{position:sticky;left:0;padding:.5rem .9rem;background:var(--warn-s);color:var(--warn);font-size:.85rem;border-bottom:1px solid var(--line)}
 .edel.add{background:var(--accent);color:var(--accent-ink)}
-.prop.custom{color:var(--c-board);border-style:solid}
+.prop.custom{color:var(--c-board)}
 .savebox{display:grid;gap:.6rem;margin:1rem 0;padding:.8rem;background:var(--sunk);border-radius:var(--rl)}
 .prow.static{cursor:default}.prow.static:hover{background:none}.sigs b{font-weight:500;word-break:break-word}.sigs a{color:var(--ink)}
 .wrap{word-break:break-all}

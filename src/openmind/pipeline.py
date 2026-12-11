@@ -1,6 +1,7 @@
 """End-to-end orchestration pipeline: crawl -> save -> extract -> evaluate -> persist."""
 
 from datetime import datetime, timezone
+from typing import Callable
 
 from openmind.agents.analyzer import (
     extract_pain_points,
@@ -9,9 +10,27 @@ from openmind.agents.analyzer import (
 from openmind.config import Settings, get_settings
 from openmind.discovery import crawl_sources_with_report
 from openmind.discovery.base import BaseCrawler
+from openmind.flow import classify_post
 from openmind.llm import LLMClient, build_llm_client
-from openmind.models import CrawlRequest, DiscoveryRun, SignalKind, SourceType, is_pain_signal
+from openmind.models import CrawlRequest, DiscoveryRun, RawSignal, SignalKind, SourceType, is_pain_signal
 from openmind.storage.db import Database
+
+
+def _drop_already_seen(
+    signals: list[RawSignal], report: list[dict], seen: set[tuple[str, str]]
+) -> tuple[list[RawSignal], list[dict]]:
+    """Remove community posts stored by earlier runs; fix the per-source counts to match."""
+    kept = [s for s in signals if (s.source.value, s.external_id) not in seen]
+    skipped: dict[str, int] = {}
+    for s in signals:
+        if (s.source.value, s.external_id) in seen:
+            skipped[s.source.value] = skipped.get(s.source.value, 0) + 1
+    fixed = [
+        {**r, "signal_count": r["signal_count"] - skipped.get(r["source_id"], 0),
+         "skipped_seen": skipped.get(r["source_id"], 0)}
+        for r in report
+    ]
+    return kept, fixed
 
 
 async def run_discovery_pipeline(
@@ -20,6 +39,7 @@ async def run_discovery_pipeline(
     settings: Settings | None = None,
     llm_client: LLMClient | None = None,
     crawlers: dict[SourceType, BaseCrawler] | None = None,
+    after_raw_saved: Callable[[str], None] | None = None,
 ) -> DiscoveryRun:
     """Execute crawl, persist raw signals, extract pain points, and score business ideas."""
     cfg = settings or get_settings()
@@ -40,13 +60,21 @@ async def run_discovery_pipeline(
             request=request,
             user_agent=cfg.user_agent,
             timeout=cfg.request_timeout,
+            request_delay=cfg.request_delay,
             crawlers=crawlers,
             reddit_client_id=cfg.reddit_client_id,
             reddit_client_secret=cfg.reddit_client_secret,
             reddit_user_agent=cfg.reddit_user_agent,
         )
+        # Posts an earlier crawl already stored are not saved again: the nightly crawl would
+        # otherwise re-count the same posts and inflate every score built on them.
+        signals, source_report = _drop_already_seen(signals, source_report, db.seen_post_keys(run.id))
+        # A maker promoting their own product is not user voice. The post is still saved
+        # (raw), but tagged so it cannot feed pain points or idea scores.
         for sig in signals:
             sig.run_id = run.id
+            if is_pain_signal(sig) and classify_post(sig.title)[1] == "promo":
+                sig.metadata["signal_kind"] = SignalKind.PROMO
         db.save_signals(run.id, signals)
         run.signal_count = len(signals)
         db.save_run(run)
@@ -56,6 +84,8 @@ async def run_discovery_pipeline(
         db.save_signal_inputs(run.id, signals)
         connections = db.get_hypothesis_connections()
         db.save_run_flow(run.id, provider_label, connections)
+        if after_raw_saved is not None:
+            after_raw_saved(run.id)  # e.g. upload the raw signals before anything is extracted or scored
 
         # Marketplace listings and interviews are saved above but must not be mistaken for
         # user pain: only community posts are clustered into pain points.
@@ -85,7 +115,10 @@ async def run_discovery_pipeline(
         db.save_idea_inputs(run.id, ideas, pain_points, pain_signals)
         # Link each idea to real apps (launch posts it came from, matching for-sale listings).
         listings = [s for s in signals if s.metadata.get("signal_kind") == SignalKind.LISTING]
-        db.save_idea_matches(run.id, ideas, pain_points, pain_signals, listings, request.query)
+        promos = [s for s in signals if s.metadata.get("signal_kind") == SignalKind.PROMO]
+        db.save_idea_matches(
+            run.id, ideas, pain_points, pain_signals, listings, request.query, promo_signals=promos
+        )
         run.idea_count = len(ideas)
 
         run.status = "completed"

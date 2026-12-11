@@ -100,17 +100,27 @@ test("status maps GitHub runs to running / finished / failed and needs sign-in",
 });
 
 // ---- Mac backend (default): the Worker only writes/reads settings rows; no GitHub, no tunnel ----
-function macSetup(initial = {}) {
+function macSetup(initial = {}, { trigger = null } = {}) {
   const store = new Map(Object.entries(initial));
   const db = { prepare: sql => ({
     all: async () => ({ results: [...store].map(([key, value]) => ({ key, value })) }),
     bind: v => ({ run: async () => { store.set("crawl_request", v); return {}; } }),
   }) };
-  const env = { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: "me@example.com", DB: db };
+  const env = { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: "me@example.com", DB: db,
+    ...(trigger ? { MAC_TRIGGER_URL: "https://mac.example/", MAC_TRIGGER_KEY: "trig-secret" } : {}) };
   let calls = 0;
-  return { store, calls: () => calls, call: async (method, path, tok, body) => {
+  const hits = [];
+  return { store, hits, calls: () => calls, call: async (method, path, tok, body) => {
     resetKeyCache();
-    const fetchImpl = async url => { calls++; return new Response(JSON.stringify({ keys: [jwk] })); };
+    const fetchImpl = async (url, init = {}) => {
+      calls++;
+      if (String(url).startsWith("https://mac.example")) {
+        hits.push({ url: String(url), method: init.method, auth: init.headers?.Authorization });
+        if (trigger === "down") throw new Error("tunnel down");
+        return new Response(JSON.stringify({ started: true }), { status: trigger });
+      }
+      return new Response(JSON.stringify({ keys: [jwk] }));
+    };
     return worker.fetch(new Request("https://w" + path, { method, headers: { Origin: ORIGIN, ...(tok ? { Authorization: "Bearer " + tok } : {}), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env, {}, fetchImpl);
   } };
 }
@@ -121,7 +131,7 @@ test("mac backend: Run crawl writes a request flag and never calls GitHub", asyn
   const r = await t.call("POST", "/api/crawl", await token(), { query: " invoicing  pain " });
   assert.equal(r.status, 202);
   const body = await r.json();
-  assert.deepEqual([body.state, body.mac_online], ["waiting", false]);
+  assert.deepEqual([body.state, body.mac_online], ["waiting", false]); // no trigger configured: waits
   const req = JSON.parse(t.store.get("crawl_request"));
   assert.equal(req.query, "invoicing pain");
   assert.ok(req.requested_at);
@@ -132,17 +142,37 @@ test("mac backend: Run crawl writes a request flag and never calls GitHub", asyn
 test("mac backend: one at a time, online flag, finished/failed/stale states", async () => {
   const waiting = macSetup({ crawl_request: JSON.stringify({ requested_at: ago(1000) }) });
   assert.equal((await waiting.call("POST", "/api/crawl", await token(), {})).status, 409);
-  const running = macSetup({ mac_runner: JSON.stringify({ state: "running", updated_at: ago(60_000) }), mac_heartbeat: ago(60_000) });
+  const running = macSetup({ mac_runner: JSON.stringify({ state: "running", updated_at: ago(60_000) }) });
   assert.equal((await running.call("POST", "/api/crawl", await token(), {})).status, 409);
   const s = await (await running.call("GET", "/api/crawl/status", await token())).json();
   assert.deepEqual([s.run.state, s.mac_online], ["running", true]);
-  const done = mapMac({ runner: { state: "finished", updated_at: "2026-12-10T06:10:00Z" }, request: null, heartbeat: null });
+  const done = mapMac({ runner: { state: "finished", updated_at: "2026-12-10T06:10:00Z" }, request: null });
   assert.equal(done.run.state, "finished");
-  const failed = mapMac({ runner: { state: "failed", error: "boom" }, request: null, heartbeat: null });
+  const failed = mapMac({ runner: { state: "failed", error: "boom" }, request: null });
   assert.deepEqual([failed.run.state, failed.run.error], ["failed", "boom"]);
-  const stale = mapMac({ runner: { state: "running", updated_at: ago(4 * 3600_000) }, request: null, heartbeat: null });
+  const stale = mapMac({ runner: { state: "running", updated_at: ago(4 * 3600_000) }, request: null });
   assert.equal(stale.run.state, "failed");
-  assert.equal(mapMac({ request: null, runner: null, heartbeat: null }).run, null);
+  assert.equal(mapMac({ request: null, runner: null }).run, null);
   // Mac gone for 20 minutes: request stays waiting, mac_online false.
-  assert.equal(mapMac({ request: { requested_at: ago(1000) }, runner: null, heartbeat: ago(20 * 60_000) }).mac_online, false);
+  assert.equal(mapMac({ request: { requested_at: ago(1000) }, runner: null }).mac_online, false);
+});
+
+test("mac backend: tells the Mac to start through the tunnel with the trigger key", async () => {
+  const t = macSetup({}, { trigger: 202 });
+  const r = await (await t.call("POST", "/api/crawl", await token(), {})).json();
+  assert.deepEqual([r.state, r.mac_online], ["waiting", true]);
+  assert.deepEqual(t.hits, [{ url: "https://mac.example/run-now", method: "POST", auth: "Bearer trig-secret" }]);
+  assert.equal(JSON.parse(t.store.get("crawl_request")).delivered, true);
+  const st = await (await t.call("GET", "/api/crawl/status", await token())).json();
+  assert.deepEqual([st.run.state, st.mac_online], ["waiting", true]);
+});
+
+test("mac backend: unreachable Mac or wrong key leaves the request waiting, never an error", async () => {
+  for (const trigger of ["down", 401, 502]) {
+    const t = macSetup({}, { trigger });
+    const resp = await t.call("POST", "/api/crawl", await token(), {});
+    assert.equal(resp.status, 202);
+    assert.equal((await resp.json()).mac_online, false);
+    assert.equal(JSON.parse(t.store.get("crawl_request")).delivered, undefined);
+  }
 });

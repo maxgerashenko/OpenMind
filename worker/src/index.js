@@ -8,6 +8,7 @@ import { authorize } from "./auth.js";
 import { createCustom, deleteCustom, updateCustom } from "./custom.js";
 import { CrawlError, getCrawlStatus, startCrawl } from "./crawl.js";
 import { deleteBookmark, deleteLike, getSocial, putBookmark, putLike, putProfile } from "./saved.js";
+import { handleRunner } from "./runner.js";
 import methodology from "./methodology.json" with { type: "json" };
 import {
   ApiError, createBoard, deleteBoard, getBoards, getFlow, getIdea, getResults, getSignals,
@@ -204,6 +205,8 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
     const noStore = { "Cache-Control": "private, no-store" };
+    // The Mac crawl runner has its own key and its own few endpoints (runner.js); it is not a browser.
+    if (pathname.startsWith("/api/runner/")) return handleRunner(request, env, pathname);
     if (request.method !== "GET" && request.method !== "HEAD") {
       // Saved ideas, likes and my display name: each call only ever touches the caller's own rows.
       const sm = /^\/api\/(saved|likes)\/([^/]+)$/.exec(pathname);

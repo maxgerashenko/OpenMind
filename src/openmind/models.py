@@ -41,6 +41,7 @@ class SignalKind:
     PAIN = "pain"
     LISTING = "listing"  # a business/app for sale: niche, price, revenue
     INTERVIEW = "interview"  # a founder interview / podcast episode
+    PROMO = "promo"  # a maker promoting their own product (Show HN, Launch HN, "I built ...")
 
 
 def is_pain_signal(signal: "RawSignal") -> bool:
