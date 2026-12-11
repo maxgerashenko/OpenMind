@@ -185,7 +185,7 @@ function corsHeaders(request, env) {
   const h = { "Vary": "Origin" };
   if (request.headers.get("Origin") === env.ALLOWED_ORIGIN) {
     h["Access-Control-Allow-Origin"] = env.ALLOWED_ORIGIN;
-    h["Access-Control-Allow-Methods"] = "GET, HEAD, POST, PATCH, DELETE, OPTIONS";
+    h["Access-Control-Allow-Methods"] = "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS";
     h["Access-Control-Allow-Headers"] = "Authorization, Content-Type";
     h["Access-Control-Max-Age"] = "86400";
   }
