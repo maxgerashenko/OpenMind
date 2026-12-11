@@ -66,9 +66,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     mac_p = sub.add_parser(
         "mac-run",
-        help="Poll D1 for a requested or due crawl and run it (called by launchd on a Mac)",
+        help="Run a requested or due crawl once (launchd on a Mac: 1:00 AM New York and at login)",
     )
     mac_p.add_argument("--force", action="store_true", help="Run a crawl now, ignoring the schedule")
+    serve_p = sub.add_parser(
+        "mac-serve",
+        help="Listen on localhost for the Worker's start-now call (reached through a Cloudflare Tunnel)",
+    )
+    serve_p.add_argument("--host", default="127.0.0.1")
+    serve_p.add_argument("--port", type=int, default=8787)
 
     sub.add_parser("sources", help="List crawl sources stored in the database")
     sub.add_parser(
@@ -151,6 +157,41 @@ def _run_crawl(args, db: Database, settings, after_raw_saved=None) -> tuple[int,
     return 0, run.id
 
 
+def _mac_parts(settings):
+    """The Worker API client and the crawl function the Mac uses (local temp DB, then upload)."""
+    import tempfile
+
+    from openmind.runnerapi import RAW_TABLES, RESULT_TABLES, RunnerClient, seed_local, upload
+
+    client = RunnerClient(settings.runner_url, settings.runner_key)
+
+    def crawl(query: str | None) -> str | None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "run.db"
+            local = Database(path)
+            seed_local(local, client.config())
+            crawl_args = build_parser().parse_args(["crawl", *([query] if query else [])])
+            state: dict[str, str] = {}
+
+            def raw_saved(run_id: str) -> None:
+                state["run_id"] = run_id
+                upload(client, path, run_id, RAW_TABLES)  # raw signals are stored before scoring
+
+            try:
+                code, run_id = _run_crawl(crawl_args, local, settings, after_raw_saved=raw_saved)
+            finally:
+                # Also on failure: the run row says failed, plus whatever finished.
+                rid = state.get("run_id") or (local.list_runs(limit=1) or [None])[0]
+                rid = getattr(rid, "id", rid)
+                if rid:
+                    upload(client, path, rid, ["runs"] if "run_id" not in state else RESULT_TABLES)
+            if code:
+                raise RuntimeError(f"crawl exited with code {code}")
+            return run_id
+
+    return client, crawl
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -193,44 +234,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if args.command == "mac-run":
-        import tempfile
-
+    if args.command in ("mac-run", "mac-serve"):
         from openmind.macrunner import run_once
-        from openmind.runnerapi import (
-            RAW_TABLES, RESULT_TABLES, RunnerClient, seed_local, upload,
-        )
 
         if not (settings.runner_url and settings.runner_key):
             print("OPENMIND_RUNNER_URL and OPENMIND_RUNNER_KEY must be set.", file=sys.stderr)
             return 1
-        client = RunnerClient(settings.runner_url, settings.runner_key)
+        client, crawl = _mac_parts(settings)
+        if args.command == "mac-run":
+            print(run_once(client, crawl, force=args.force))
+            return 0
+        from openmind.macserve import serve
 
-        def crawl(query: str | None) -> str | None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "run.db"
-                local = Database(path)
-                seed_local(local, client.config())
-                crawl_args = build_parser().parse_args(["crawl", *([query] if query else [])])
-                state: dict[str, str] = {}
-
-                def raw_saved(run_id: str) -> None:
-                    state["run_id"] = run_id
-                    upload(client, path, run_id, RAW_TABLES)  # raw signals are stored before scoring
-
-                try:
-                    code, run_id = _run_crawl(crawl_args, local, settings, after_raw_saved=raw_saved)
-                finally:
-                    # Also on failure: the run row says failed, plus whatever finished.
-                    rid = state.get("run_id") or (local.list_runs(limit=1) or [None])[0]
-                    rid = getattr(rid, "id", rid)
-                    if rid:
-                        upload(client, path, rid, ["runs"] if "run_id" not in state else RESULT_TABLES)
-                if code:
-                    raise RuntimeError(f"crawl exited with code {code}")
-                return run_id
-
-        print(run_once(client, crawl, force=args.force))
+        if not settings.trigger_key:
+            print("OPENMIND_TRIGGER_KEY must be set.", file=sys.stderr)
+            return 1
+        serve(lambda: run_once(client, crawl), settings.trigger_key, args.host, args.port)
         return 0
 
     if args.command == "export-csv":

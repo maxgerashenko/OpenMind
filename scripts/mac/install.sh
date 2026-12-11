@@ -17,6 +17,12 @@ save() { # save <service> <value>
 if ! security find-generic-password -a "$USER" -s openmind-runner-key >/dev/null 2>&1; then
   save runner-key "$(ask 'OpenMind: runner key for the Worker API. It is stored in your Keychain only.')"
 fi
+if ! security find-generic-password -a "$USER" -s openmind-trigger-key >/dev/null 2>&1; then
+  save trigger-key "$(ask 'OpenMind: trigger key the Worker uses to start a crawl on this Mac.')"
+fi
+if ! security find-generic-password -a "$USER" -s openmind-tunnel-token >/dev/null 2>&1; then
+  save tunnel-token "$(ask 'OpenMind: Cloudflare Tunnel token for openmind-mac.')"
+fi
 if ! security find-generic-password -a "$USER" -s openmind-reddit-client-secret >/dev/null 2>&1; then
   save reddit-client-secret "$(ask 'OpenMind (optional): Reddit app client secret. Skip to leave Reddit off.')"
 fi
@@ -38,7 +44,29 @@ CONFEOF
   echo "Wrote $CONF."
 fi
 
-sed -e "s|__REPO__|$REPO|g" -e "s|__HOME__|$HOME|g" "$REPO/scripts/mac/com.openmind.runner.plist.template" > "$PLIST"
+# 1:00 AM New York expressed in this Mac's own clock (launchd only knows local time).
+read HOUR MINUTE < <(python3 -c "
+from datetime import datetime
+from zoneinfo import ZoneInfo
+t = datetime.now(ZoneInfo('America/New_York')).replace(hour=1, minute=0, second=0, microsecond=0).astimezone()
+print(t.hour, t.minute)")
+
+install_job() { # install_job <name>
+  local plist="$HOME/Library/LaunchAgents/com.openmind.$1.plist"
+  sed -e "s|__REPO__|$REPO|g" -e "s|__HOME__|$HOME|g" -e "s|__HOUR__|$HOUR|g" -e "s|__MINUTE__|$MINUTE|g" \
+    "$REPO/scripts/mac/com.openmind.$1.plist.template" > "$plist"
+  launchctl bootout "gui/$(id -u)/com.openmind.$1" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$plist"
+}
+# Old versions of this job polled every 5 minutes; remove it.
 launchctl bootout "gui/$(id -u)/com.openmind.runner" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "Installed. Log: ~/Library/Logs/openmind-runner.log. Test now: bash $REPO/scripts/mac/run.sh --force"
+rm -f "$HOME/Library/LaunchAgents/com.openmind.runner.plist"
+
+install_job nightly
+install_job server
+if command -v cloudflared >/dev/null 2>&1 && security find-generic-password -a "$USER" -s openmind-tunnel-token >/dev/null 2>&1; then
+  install_job tunnel
+else
+  echo "Tunnel not started: install cloudflared (brew install cloudflared) and store the tunnel token, then run this again."
+fi
+echo "Installed. Nightly 1:00 AM New York = $HOUR:$(printf %02d "$MINUTE") on this Mac. Logs: ~/Library/Logs/openmind-*.log"

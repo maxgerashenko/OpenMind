@@ -1,7 +1,8 @@
 // "Run crawl now" has two backends, chosen by the Worker variable CRAWL_BACKEND:
-//   "mac" (default): pull-based. The Worker only writes a "crawl requested" flag into the D1
-//     settings table; a launchd job on Max's Mac polls D1, runs the crawl and writes its state back.
-//     Nothing connects to the Mac, so no tunnel is needed. If the Mac is off, the request waits.
+//   "mac" (default): the Worker writes a "crawl requested" flag, then tells the Mac to start now through
+//     a Cloudflare Tunnel (MAC_TRIGGER_URL + secret MAC_TRIGGER_KEY). The Mac reports its state back
+//     through /api/runner. If the Mac is off or unreachable the flag waits; the Mac also looks at it at
+//     1:00 AM New York and at login. There is no polling.
 //   "github": the Worker asks GitHub to start the crawl workflow (workflow_dispatch).
 // The GitHub token lives only in the Worker secret GITHUB_TOKEN (fine-grained, Actions: write on this
 // one repo). It is never sent to the browser. Only allowlisted editors reach these functions.
@@ -74,7 +75,7 @@ export function cleanQuery(q) {
 
 // One run at a time: refuse while a run is queued/in progress or one was started in the last minute.
 export async function startCrawl(env, db, body, email, fetchImpl = fetch, now = Date.now()) {
-  if (backendOf(env) === "mac") return startMacCrawl(db, body, email, now);
+  if (backendOf(env) === "mac") return startMacCrawl(db, body, email, now, () => notifyMac(env, fetchImpl));
   const query = cleanQuery(body?.query);
   const latest = mapRun((await gh(env, fetchImpl, "GET", "/runs?per_page=1"))?.workflow_runs?.[0]);
   if (latest?.state === "running") throw new CrawlError("A crawl is already running. Wait for it to finish.", 409);
@@ -89,24 +90,23 @@ export async function startCrawl(env, db, body, email, fetchImpl = fetch, now = 
 }
 
 // ---------- Mac backend: state lives in the settings table (see src/openmind/macrunner.py) ----------
-const MAC_ONLINE_MS = 15 * 60_000; // the Mac polls every ~5 minutes
 const MAC_STALE_RUN_MS = 3 * 3600_000; // a "running" state this old means the Mac died mid-run
 
 export const backendOf = env => (env.CRAWL_BACKEND === "github" ? "github" : "mac");
 
 async function readSettings(db) {
-  const r = await db.prepare("SELECT key, value FROM settings WHERE key IN ('crawl_request','mac_runner','mac_heartbeat')").all();
+  const r = await db.prepare("SELECT key, value FROM settings WHERE key IN ('crawl_request','mac_runner')").all();
   const out = {};
   for (const row of r.results ?? []) out[row.key] = row.value;
   const json = k => { try { const v = JSON.parse(out[k] || ""); return v && typeof v === "object" ? v : null; } catch { return null; } };
-  return { request: json("crawl_request"), runner: json("mac_runner"), heartbeat: out.mac_heartbeat || null };
+  return { request: json("crawl_request"), runner: json("mac_runner") };
 }
 
-// waiting = requested, not picked up yet; running; finished; failed. mac_online = heartbeat in the last 15 minutes.
-export function mapMac({ request, runner, heartbeat }, now = Date.now()) {
+// waiting = requested, not picked up yet; running; finished; failed. mac_online = the Mac accepted the start-now call.
+export function mapMac({ request, runner }, now = Date.now()) {
   const age = t => (t ? now - Date.parse(t) : Infinity);
-  const online = age(heartbeat) < MAC_ONLINE_MS;
-  const base = { mac_online: online, mac_last_seen: heartbeat };
+  // "online" = the Mac accepted the start-now call for the pending request (or is running right now).
+  const base = { mac_online: request?.delivered === true || runner?.state === "running" };
   if (runner?.state === "running" && age(runner.updated_at) < MAC_STALE_RUN_MS)
     return { ...base, run: { state: "running", event: runner.trigger, started_at: runner.started_at, updated_at: runner.updated_at } };
   if (request?.requested_at)
@@ -119,15 +119,29 @@ export function mapMac({ request, runner, heartbeat }, now = Date.now()) {
   } };
 }
 
-export async function startMacCrawl(db, body, email, now = Date.now()) {
+// Tell the Mac to start now. Never throws: if it cannot be reached the request simply waits.
+export async function notifyMac(env, fetchImpl = fetch) {
+  if (!env.MAC_TRIGGER_URL || !env.MAC_TRIGGER_KEY) return false;
+  try {
+    const r = await fetchImpl(env.MAC_TRIGGER_URL.replace(/\/$/, "") + "/run-now", {
+      method: "POST", headers: { Authorization: "Bearer " + env.MAC_TRIGGER_KEY }, signal: AbortSignal.timeout(5000),
+    });
+    return r.status === 202 || r.status === 409; // 409: a crawl is already running on the Mac
+  } catch { return false; }
+}
+
+export async function startMacCrawl(db, body, email, now = Date.now(), notify = async () => false) {
   const query = cleanQuery(body?.query);
   const s = await readSettings(db);
   const cur = mapMac(s, now).run;
   if (cur?.state === "running") throw new CrawlError("A crawl is already running on the Mac. Wait for it to finish.", 409);
   if (cur?.state === "waiting") throw new CrawlError("A crawl is already requested and waiting for the Mac.", 409);
-  const value = JSON.stringify({ requested_at: new Date(now).toISOString(), requested_by: email, query });
-  await db.prepare("INSERT INTO settings (key, value) VALUES ('crawl_request', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-    .bind(value).run();
-  console.log("crawl requested by", email);
-  return { started: true, query, state: "waiting", mac_online: mapMac(s, now).mac_online };
+  const save = value => db.prepare("INSERT INTO settings (key, value) VALUES ('crawl_request', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify(value)).run();
+  const req = { requested_at: new Date(now).toISOString(), requested_by: email, query };
+  await save(req);
+  const delivered = await notify();
+  if (delivered) { try { await save({ ...req, delivered: true }); } catch { /* the Mac already has the request */ } }
+  console.log("crawl requested by", email, "delivered", delivered);
+  return { started: true, query, state: "waiting", mac_online: delivered };
 }

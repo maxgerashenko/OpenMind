@@ -7,7 +7,7 @@ import pytest
 
 from openmind.llm import ClaudeCodeLLMClient
 from openmind.macrunner import (
-    HEARTBEAT_KEY, NIGHTLY_KEY, REQUEST_KEY, RUNNER_KEY, latest_nightly_slot, run_once,
+    NIGHTLY_KEY, REQUEST_KEY, RUNNER_KEY, latest_nightly_slot, run_once,
 )
 from openmind.storage.db import Database
 
@@ -28,12 +28,12 @@ def test_nightly_slot_follows_new_york_dst():
     assert latest_nightly_slot(utc(2026, 7, 10, 5, 0)) == utc(2026, 7, 10, 5, 0)
 
 
-def test_idle_poll_only_writes_heartbeat_after_the_slot_ran(db):
+def test_idle_run_does_nothing_after_the_slot_ran(db):
     now = utc(2026, 12, 10, 16, 0)
     db.set_setting(NIGHTLY_KEY, "2026-12-10T06:00:00Z")
     calls = []
     assert run_once(db, lambda q: calls.append(q), now) == "Nothing to do."
-    assert calls == [] and db.get_setting(HEARTBEAT_KEY) == "2026-12-10T16:00:00Z"
+    assert calls == []
 
 
 def test_missed_nightly_runs_once_when_the_mac_wakes(db):

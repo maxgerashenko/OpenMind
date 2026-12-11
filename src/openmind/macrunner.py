@@ -1,10 +1,9 @@
 """Run the crawl on a Mac, pulling work through the Worker API (no tunnel, nothing listens on the Mac).
 
 A launchd job calls `openmind mac-run` every few minutes. Each call:
-  1. writes a heartbeat through the Worker API (so the site can say whether the Mac is online),
-  2. looks for work: a "crawl requested" flag set by the Worker's Run crawl button, or the
+  1. looks for work: a "crawl requested" flag set by the Worker's Run crawl button, or the
      nightly 1:00 AM New York slot that has not been run yet (catches up after sleep),
-  3. runs the crawl and records running / finished / failed through the Worker API for the site.
+  2. runs the crawl and records running / finished / failed through the Worker API for the site.
 
 State lives in the Worker's `settings` table (JSON values) and is reached only through /api/runner/settings/:key.
 """
@@ -92,7 +91,6 @@ def run_once(
     Returns a short human line for the launchd log.
     """
     now = now or _now()
-    db.set_setting(HEARTBEAT_KEY, _iso(now))
     state = _load(db, RUNNER_KEY)
     if state.get("state") == "running":
         started = state.get("updated_at") or ""

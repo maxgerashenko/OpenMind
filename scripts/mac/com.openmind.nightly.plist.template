@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.openmind.nightly</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>__REPO__/scripts/mac/run.sh</string><string>mac-run</string></array>
+  <!-- 1:00 AM New York, written in this Mac's own clock by install.sh. If the Mac is asleep it runs on wake. -->
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>__HOUR__</integer><key>Minute</key><integer>__MINUTE__</integer></dict>
+  <!-- Also once at login: catches a missed night or a request made while the Mac was off. -->
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/openmind-nightly.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/openmind-nightly.log</string>
+</dict>
+</plist>

@@ -127,4 +127,4 @@ There are three ways to trigger a skill:
 
 One-time setup: enable Pages (Settings > Pages > Source: GitHub Actions); add secrets `OPENMIND_D1_ACCOUNT_ID`, `OPENMIND_D1_DATABASE_ID`, `OPENMIND_D1_API_TOKEN`; optionally set the repo variable `OPENMIND_LLM_PROVIDER` (plus a Gemini/OpenAI key secret if not using `heuristic`). If `main` is branch-protected, allow GitHub Actions to push to it.
 
-**Nightly crawl on a Mac (no tunnel):** see `scripts/mac/README.md`. A launchd job polls the Worker API for "Run crawl" requests and the 1:00 AM New York slot, and can use Claude Code (`OPENMIND_LLM_PROVIDER=claude_code`) or a local Ollama model.
+**Nightly crawl on a Mac (no tunnel):** see `scripts/mac/README.md`. A launchd job runs it at 1:00 AM New York and at login, and the site starts it through a Cloudflare Tunnel, and can use Claude Code (`OPENMIND_LLM_PROVIDER=claude_code`) or a local Ollama model.

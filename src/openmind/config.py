@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # Mac runner: talks to the Worker API only (no Cloudflare token). Key lives in the Keychain.
     runner_url: str = ""
     runner_key: str = ""
+    # Secret the Worker must send to the Mac's local server (through the Cloudflare Tunnel).
+    trigger_key: str = ""
 
     db_path: Path = Path("data/openmind.db")
     # Cloudflare D1 (optional). When all three are set, D1 is the primary store and
