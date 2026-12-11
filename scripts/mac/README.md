@@ -14,4 +14,4 @@ Mac crawls into a temp local DB -> uploads raw signals first, then results -> Wo
 * **Secrets:** runner key, trigger key, tunnel token, Reddit secret and the optional Claude token live in the macOS Keychain (`openmind-*`). The Worker URL is in `~/.config/openmind/env`. Nothing is committed.
 * **Fallback:** the GitHub workflow `daily-crawl.yml` can be started by hand. Set the Worker variable `CRAWL_BACKEND=github` to make the site button use it.
 
-Install: `bash scripts/mac/install.sh` (needs `uv`, `cloudflared` and a logged-in `claude`). Stop: `bash scripts/mac/uninstall.sh`. Logs: `~/Library/Logs/openmind-*.log`. Test now: `bash scripts/mac/run.sh mac-run --force`.
+Install from a clone **outside** Documents, Desktop and Downloads (for example `~/openmind`): macOS blocks background jobs from reading those folders. Then `bash scripts/mac/install.sh` (needs `uv`, `cloudflared` and a logged-in `claude`). Stop: `bash scripts/mac/uninstall.sh`. Logs: `~/Library/Logs/openmind-*.log`. Test now: `bash scripts/mac/run.sh mac-run --force`.
