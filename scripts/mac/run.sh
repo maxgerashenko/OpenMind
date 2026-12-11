@@ -2,7 +2,7 @@
 # Called by launchd (`run.sh mac-run` at 1:00 AM New York and at login, `run.sh mac-serve` kept alive). Pulls the latest code, loads secrets from the macOS
 # Keychain (never from the repo), and runs the given `openmind` command (default mac-run).
 set -u
-REPO="${OPENMIND_REPO:-$HOME/Documents/GitHub/OpenMind}"
+REPO="${OPENMIND_REPO:-$(cd "$(dirname "$0")/../.." && pwd)}"
 CONF="$HOME/.config/openmind/env"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 

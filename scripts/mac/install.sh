@@ -4,15 +4,20 @@
 set -eu
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 CONF="$HOME/.config/openmind/env"
-PLIST="$HOME/Library/LaunchAgents/com.openmind.runner.plist"
 mkdir -p "$HOME/.config/openmind" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 
 ask() { # ask <prompt> -> hidden answer on stdout (empty if cancelled/blank)
   osascript -e "text returned of (display dialog \"$1\" default answer \"\" with hidden answer buttons {\"Skip\",\"Save\"} default button \"Save\")" 2>/dev/null || true
 }
 save() { # save <service> <value>
-  [ -n "$2" ] && security add-generic-password -U -a "$USER" -s "openmind-$1" -w "$2"
+  # An empty answer (Skip) is fine: return 0 so `set -e` does not abort the installer.
+  if [ -n "$2" ]; then security add-generic-password -U -a "$USER" -s "openmind-$1" -w "$2"; fi
+  return 0
 }
+case "$REPO" in
+  "$HOME/Documents"/*|"$HOME/Desktop"/*|"$HOME/Downloads"/*)
+    echo "Warning: macOS blocks background jobs from reading $REPO. Clone the repo outside Documents, Desktop and Downloads (for example ~/openmind) and run install.sh from there." >&2 ;;
+esac
 
 if ! security find-generic-password -a "$USER" -s openmind-runner-key >/dev/null 2>&1; then
   save runner-key "$(ask 'OpenMind: runner key for the Worker API. It is stored in your Keychain only.')"
