@@ -46,7 +46,7 @@ const state = {
   fUser: "all", fSaved: false, fLiked: false, sFilter: "all", sSort: "recent", confirmUnsave: null, nameEdit: false, editing: {},
 };
 let flow = null, flowError = null;
-let idToken = sessionStorage.getItem("om_id_token") || "";
+let idToken = (localStorage.getItem("om_id_token") || sessionStorage.getItem("om_id_token")) || "";
 const canEdit = () => state.auth === "in";
 
 function loadPos() { try { return JSON.parse(localStorage.getItem("om_canvas_pos")) || {}; } catch { return {}; } }
@@ -87,7 +87,7 @@ async function api(method, path, body) {
     signal: AbortSignal.timeout(20000),
   });
   const data = await resp.json().catch(() => ({}));
-  if (resp.status === 401) { signOut(); throw new Error("Your sign-in expired. Sign in again."); }
+  if (resp.status === 401) { signOut(true); throw new Error("Your sign-in expired. Sign in again."); }
   if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
   return data;
 }
@@ -1105,7 +1105,7 @@ function Menu() {
       return h("button", { class: "mb" + (on ? " on" : ""), "aria-current": on ? "page" : null, onclick: () => { state.selEdge = null; if (pane) { state.view = "flow"; state.sel = { type: pane, id: flow?.dataset.id || "signals" }; } else { state.view = k; state.sel = null; } render(); } }, mi, h("span", { class: "ml" }, l), k === "saved" && savedCount() ? h("span", { class: "cnt", "aria-label": savedCount() + " saved" }, savedCount()) : null);
     }),
     h("div", { class: "grow" }), h("span", { class: "av", title: (state.email || "Signed in") + " · Can edit" }, (state.email || "?")[0].toUpperCase()),
-    h("button", { class: "mb", onclick: signOut }, h("span", { class: "ml" }, "Sign out")));
+    h("button", { class: "mb", onclick: () => signOut() }, h("span", { class: "ml" }, "Sign out")));
 }
 function SignIn() {
   const slot = h("div", { class: "gslot" });
@@ -1155,11 +1155,11 @@ addEventListener("keydown", e => {
 });
 
 /* ---------- Google sign-in: nothing is shown until an allowed account signs in ---------- */
-function signOut() {
+function signOut(expired) {
   clearTimeout(crawl.timer); crawl.info = null; crawl.open = false;
   idToken = ""; state.auth = "out"; state.email = ""; flow = null; cache.clear(); state.drafts = {};
-  sessionStorage.removeItem("om_id_token");
-  if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
+  localStorage.removeItem("om_id_token");
+  if (window.google?.accounts?.id) { if (expired === true) google.accounts.id.prompt(); else google.accounts.id.disableAutoSelect(); }
   render();
 }
 async function refreshAuth() {
@@ -1171,7 +1171,7 @@ async function refreshAuth() {
     const me = resp.ok ? await resp.json() : {};
     ok = me.can_edit === true; state.email = me.email || "";
   } catch { /* offline: stay signed out */ }
-  if (!ok) { idToken = ""; sessionStorage.removeItem("om_id_token"); state.auth = "out"; return render(); }
+  if (!ok) { idToken = ""; localStorage.removeItem("om_id_token"); state.auth = "out"; return render(); }
   state.auth = "in"; state.denied = false; render();
   await loadFlow(); render();
   loadCrawl();
@@ -1182,14 +1182,14 @@ function initAuth() {
   tag.src = "https://accounts.google.com/gsi/client"; tag.async = true;
   tag.onload = () => {
     google.accounts.id.initialize({
-      client_id: CLIENT_ID,
+      client_id: CLIENT_ID, auto_select: true, cancel_on_tap_outside: false,
       callback: async resp => {
-        idToken = resp.credential; sessionStorage.setItem("om_id_token", idToken);
+        idToken = resp.credential; localStorage.setItem("om_id_token", idToken);
         await refreshAuth();
         if (!canEdit()) { state.denied = true; render(); }
       },
     });
-    if (!canEdit()) render();
+    if (!canEdit()) { render(); google.accounts.id.prompt(); } // silent re-sign-in when Google remembers this account
   };
   document.head.append(tag);
   refreshAuth();
