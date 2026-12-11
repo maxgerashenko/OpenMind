@@ -75,6 +75,11 @@ function syncHash() {
   const hash = toHash();
   if (hash !== location.hash) history.pushState(null, "", hash);
 }
+// Click on empty page space closes the idea panel.
+addEventListener("click", e => {
+  if (state.sel?.type !== "idea" || !e.target.closest(".main") || e.target.closest("tbody.idea, button, a, input, select, label, summary, .toast, dialog, .modal")) return;
+  state.sel = null; render();
+});
 addEventListener("hashchange", () => { applyHash(); render(); });
 function select(type, id) { state.selEdge = null; state.confirm = null; state.scrollSel = true; state.sel = { type, id }; render(); }
 
@@ -577,7 +582,7 @@ function IdeaPane(id, head) {
   // With unsaved board changes the points are recomputed here; otherwise the server's numbers are shown.
   const ev = b.draft ? evaluate(i.scores, b) : { score: i.score, verdict: i.verdict, failed: i.failed, unscored: i.unscored || [], not_assessable: i.not_assessable || [], breakdown: d.breakdown };
   const meta = Object.fromEntries(d.breakdown.map(x => [x.id, x]));
-  return h("aside", { class: "pane wide" }, head("Idea", i.title), h("p", { class: "sub" }, i.one_liner),
+  return h("aside", { class: "pane wide" }, head("Idea", i.title), i.target_icp ? h("p", { class: "sub" }, h("b", {}, "For: "), i.target_icp) : null, h("p", {}, i.one_liner),
     h("div", { class: "scoreline" }, h("b", { class: "bigscore" }, fx(ev.score)), h("span", { class: "sub" }, `of 100 on ${b.name}${b.draft ? " (unsaved weights)" : ""}`), Verdict(ev.verdict)),
     soc() ? h("div", { class: "pact" }, SaveButtons(i.idea_id, i.title)) : null, SocialLists(i.idea_id),
     ev.not_assessable.length ? h("div", { class: "warn" }, whyNot(ev.not_assessable)) : null,
@@ -666,13 +671,18 @@ function ResultsTable(res) {
   const { rows } = resultRows(res), C = criteria();
   if (!res.ideas.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas yet"), h("p", {}, "Ideas appear here after a crawl finds and scores them."));
   if (!rows.length) return h("div", { class: "empty", id: "rows" }, h("b", {}, "No ideas match"), h("p", {}, "Clear the filters to see all ideas."), h("button", { class: "btn", onclick: () => { state.q = ""; state.verdict = ""; clearSocialFilters(); render(); } }, "Clear filters"));
-  return h("table", { class: "rank", id: "rows" },
-    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Idea"), h("th", {}, "Saved by"), C.map(k => h("th", { class: "num hide-md", title: hyp(k).name }, short(k))), h("th", {}, "Verdict"), h("th", { class: "num" }, "Score"), h("th", {}, h("span", { class: "sr" }, "Save and like")))),
-    h("tbody", {}, rows.map(r => h("tr", { tabindex: 0, class: state.sel?.type === "idea" && state.sel.id === r.idea_id ? "on" : "", onclick: () => select("idea", r.idea_id), onkeydown: e => { if (e.key === "Enter" && e.target === e.currentTarget) select("idea", r.idea_id); } },
-      h("td", { class: "rk" }, r.rank), h("td", {}, h("b", {}, r.title), h("div", { class: "sub" }, r.target_icp, state.run === "all" ? " · " + fmtDate(r.run_created_at) : "")),
-      h("td", {}, soc() ? AvStack(socFor(r.idea_id).saved) : null),
-      C.map(k => h("td", { class: "num hide-md heat" + (r.failed.some(f => f.id === k) ? " fail" : ""), style: `--v:${Math.max(0, ((r.scores[k] ?? 5) - 3) / 7)}` }, fx(r.scores[k]))),
-      h("td", {}, Verdict(r.verdict)), h("td", { class: "num" }, h("b", { class: "score" }, fx(r.score))), RowActions(r.idea_id, r.title)))));
+  const open = id => select("idea", id), on = r => state.sel?.type === "idea" && state.sel.id === r.idea_id;
+  const keyOpen = r => e => { if (e.key === "Enter" && e.target === e.currentTarget) open(r.idea_id); };
+  // Two rows per idea: name, verdict and score on the first; the hypothesis scores on the second. The description lives in the side pane.
+  return h("table", { class: "rank two", id: "rows" },
+    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Idea"), h("th", {}, "Saved by"), h("th", {}, "Verdict"), h("th", { class: "num" }, "Score"), h("th", {}, h("span", { class: "sr" }, "Save and like")))),
+    rows.map(r => h("tbody", { class: "idea" + (on(r) ? " on" : "") },
+      h("tr", { class: "r1", tabindex: 0, onclick: () => open(r.idea_id), onkeydown: keyOpen(r) },
+        h("td", { class: "rk" }, r.rank), h("td", {}, h("b", {}, r.title), state.run === "all" ? h("div", { class: "sub" }, fmtDate(r.run_created_at)) : null),
+        h("td", {}, soc() ? AvStack(socFor(r.idea_id).saved) : null),
+        h("td", {}, Verdict(r.verdict)), h("td", { class: "num" }, h("b", { class: "score" }, fx(r.score))), RowActions(r.idea_id, r.title)),
+      h("tr", { class: "r2", onclick: () => open(r.idea_id) },
+        h("td", {}), h("td", { colspan: 5 }, h("div", { class: "hrate" }, C.map(k => h("span", { class: "hc heat" + (r.failed.some(f => f.id === k) ? " fail" : ""), title: hyp(k).name, style: `--v:${Math.max(0, ((r.scores[k] ?? 5) - 3) / 7)}` }, h("small", {}, short(k)), fx(r.scores[k])))))))));
 }
 function Results() {
   use("/api/social");
@@ -1144,6 +1154,7 @@ function render() {
   if (state.toast) root.append(h("div", { class: "toast", role: "status" }, state.toast, state.undo ? h("button", { class: "tundo", onclick: () => { const u = state.undo; state.toast = null; state.undo = null; u(); } }, "Undo") : null));
 }
 addEventListener("keydown", e => {
+  if (e.key === "Escape" && state.sel?.type === "idea" && !state.confirmUnsave) { state.sel = null; render(); return; }
   if (e.key === "Escape" && state.confirmUnsave) { state.confirmUnsave = null; render(); return; }
   if (!state.selEdge || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if (e.key === "Escape") { state.selEdge = null; render(); }
