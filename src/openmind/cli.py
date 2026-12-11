@@ -89,6 +89,68 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_crawl(args, db: Database, settings, after_raw_saved=None) -> tuple[int, str | None]:
+    """Run one crawl against `db`. Returns (exit code, run id)."""
+    preset = db.get_preset(args.preset)
+    if preset is None:
+        print(f"Unknown preset '{args.preset}'.", file=sys.stderr)
+        return 1, None
+    query = (args.query or "").strip() or db.get_crawl_query()
+    print(f"Crawl query: {query}")
+    db_sources = db.list_sources()
+    by_id = {s.id: s for s in db_sources}
+    source_ids = args.sources or [s.id for s in db_sources if s.enabled]
+    known = {t.value for t in SourceType}
+    for sid in [i for i in source_ids if i not in known]:
+        print(f"Skipping source '{sid}': no crawler implemented for it yet.", file=sys.stderr)
+    source_ids = [i for i in source_ids if i in known]
+    if not source_ids:
+        print("No enabled sources in the `sources` table.", file=sys.stderr)
+        return 1, None
+    subreddits = args.subreddits
+    if subreddits is None:
+        subreddits = by_id["reddit"].config.get("subreddits") if "reddit" in by_id else None
+    rss_urls = args.rss_urls
+    if rss_urls is None:
+        rss_urls = by_id["rss"].config.get("rss_urls") if "rss" in by_id else None
+    req = CrawlRequest(
+        query=query,
+        sources=[SourceType(s) for s in source_ids],
+        subreddits=subreddits or ["SaaS", "Entrepreneur", "smallbusiness"],
+        rss_urls=rss_urls or [],
+        source_config={s.id: s.config for s in db_sources},
+        limit_per_source=args.limit,
+        preset_id=args.preset,
+        max_ideas=args.max_ideas,
+    )
+    run = asyncio.run(
+        run_discovery_pipeline(req, db=db, settings=settings, after_raw_saved=after_raw_saved)
+    )
+    ideas = db.get_ideas(run.id)
+    evaluated = sorted(
+        [(i, evaluate_idea_with_preset(i, preset)) for i in ideas],
+        key=lambda pair: pair[1].weighted_score,
+        reverse=True,
+    )
+    print(
+        f"Run {run.id} completed: {run.signal_count} signals, "
+        f"{run.pain_point_count} pain points, {run.idea_count} ideas."
+    )
+    for idx, (idea, ev) in enumerate(evaluated, start=1):
+        print(
+            f"  {idx}. [{ev.verdict.value.upper()}] {ev.weighted_score:.1f}/100 — {idea.title}"
+        )
+        if ev.failed_thresholds:
+            print(f"     Failed floors: {json.dumps(ev.failed_thresholds)}")
+    if args.export_md:
+        args.export_md.write_text(
+            db.export_run_markdown(run.id, preset_id=args.preset),
+            encoding="utf-8",
+        )
+        print(f"Exported Markdown report to {args.export_md}")
+    return 0, run.id
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -132,21 +194,43 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "mac-run":
-        from openmind.macrunner import run_once
+        import tempfile
 
-        if db.backend != "d1":
-            print("Cloudflare D1 is not configured or unreachable; the site would not see this run.", file=sys.stderr)
+        from openmind.macrunner import run_once
+        from openmind.runnerapi import (
+            RAW_TABLES, RESULT_TABLES, RunnerClient, seed_local, upload,
+        )
+
+        if not (settings.runner_url and settings.runner_key):
+            print("OPENMIND_RUNNER_URL and OPENMIND_RUNNER_KEY must be set.", file=sys.stderr)
             return 1
+        client = RunnerClient(settings.runner_url, settings.runner_key)
 
         def crawl(query: str | None) -> str | None:
-            db.backfill_inputs()
-            code = main(["crawl", *([query] if query else [])])
-            if code:
-                raise RuntimeError(f"crawl exited with code {code}")
-            latest = db.list_runs(limit=1)
-            return latest[0].id if latest else None
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "run.db"
+                local = Database(path)
+                seed_local(local, client.config())
+                crawl_args = build_parser().parse_args(["crawl", *([query] if query else [])])
+                state: dict[str, str] = {}
 
-        print(run_once(db, crawl, force=args.force))
+                def raw_saved(run_id: str) -> None:
+                    state["run_id"] = run_id
+                    upload(client, path, run_id, RAW_TABLES)  # raw signals are stored before scoring
+
+                try:
+                    code, run_id = _run_crawl(crawl_args, local, settings, after_raw_saved=raw_saved)
+                finally:
+                    # Also on failure: the run row says failed, plus whatever finished.
+                    rid = state.get("run_id") or (local.list_runs(limit=1) or [None])[0]
+                    rid = getattr(rid, "id", rid)
+                    if rid:
+                        upload(client, path, rid, ["runs"] if "run_id" not in state else RESULT_TABLES)
+                if code:
+                    raise RuntimeError(f"crawl exited with code {code}")
+                return run_id
+
+        print(run_once(client, crawl, force=args.force))
         return 0
 
     if args.command == "export-csv":
@@ -173,62 +257,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "crawl":
-        preset = db.get_preset(args.preset)
-        if preset is None:
-            print(f"Unknown preset '{args.preset}'.", file=sys.stderr)
-            return 1
-        query = (args.query or "").strip() or db.get_crawl_query()
-        print(f"Crawl query: {query}")
-        db_sources = db.list_sources()
-        by_id = {s.id: s for s in db_sources}
-        source_ids = args.sources or [s.id for s in db_sources if s.enabled]
-        known = {t.value for t in SourceType}
-        for sid in [i for i in source_ids if i not in known]:
-            print(f"Skipping source '{sid}': no crawler implemented for it yet.", file=sys.stderr)
-        source_ids = [i for i in source_ids if i in known]
-        if not source_ids:
-            print("No enabled sources in the `sources` table.", file=sys.stderr)
-            return 1
-        subreddits = args.subreddits
-        if subreddits is None:
-            subreddits = by_id["reddit"].config.get("subreddits") if "reddit" in by_id else None
-        rss_urls = args.rss_urls
-        if rss_urls is None:
-            rss_urls = by_id["rss"].config.get("rss_urls") if "rss" in by_id else None
-        req = CrawlRequest(
-            query=query,
-            sources=[SourceType(s) for s in source_ids],
-            subreddits=subreddits or ["SaaS", "Entrepreneur", "smallbusiness"],
-            rss_urls=rss_urls or [],
-            source_config={s.id: s.config for s in db_sources},
-            limit_per_source=args.limit,
-            preset_id=args.preset,
-            max_ideas=args.max_ideas,
-        )
-        run = asyncio.run(run_discovery_pipeline(req, db=db, settings=settings))
-        ideas = db.get_ideas(run.id)
-        evaluated = sorted(
-            [(i, evaluate_idea_with_preset(i, preset)) for i in ideas],
-            key=lambda pair: pair[1].weighted_score,
-            reverse=True,
-        )
-        print(
-            f"Run {run.id} completed: {run.signal_count} signals, "
-            f"{run.pain_point_count} pain points, {run.idea_count} ideas."
-        )
-        for idx, (idea, ev) in enumerate(evaluated, start=1):
-            print(
-                f"  {idx}. [{ev.verdict.value.upper()}] {ev.weighted_score:.1f}/100 — {idea.title}"
-            )
-            if ev.failed_thresholds:
-                print(f"     Failed floors: {json.dumps(ev.failed_thresholds)}")
-        if args.export_md:
-            args.export_md.write_text(
-                db.export_run_markdown(run.id, preset_id=args.preset),
-                encoding="utf-8",
-            )
-            print(f"Exported Markdown report to {args.export_md}")
-        return 0
+        code, _ = _run_crawl(args, db, settings)
+        return code
 
     if args.command == "api":
         uvicorn.run("openmind.api.main:app", host=args.host, port=args.port, reload=False)

@@ -1,12 +1,12 @@
-"""Run the crawl on a Mac, pulling work from D1 (no tunnel, nothing listens on the Mac).
+"""Run the crawl on a Mac, pulling work through the Worker API (no tunnel, nothing listens on the Mac).
 
 A launchd job calls `openmind mac-run` every few minutes. Each call:
-  1. writes a heartbeat to D1 (so the site can say whether the Mac is online),
+  1. writes a heartbeat through the Worker API (so the site can say whether the Mac is online),
   2. looks for work: a "crawl requested" flag set by the Worker's Run crawl button, or the
      nightly 1:00 AM New York slot that has not been run yet (catches up after sleep),
-  3. runs the crawl and records running / finished / failed in D1 for the site.
+  3. runs the crawl and records running / finished / failed through the Worker API for the site.
 
-All state lives in the D1 `settings` table (JSON values), so the Worker needs no new tables.
+State lives in the Worker's `settings` table (JSON values) and is reached only through /api/runner/settings/:key.
 """
 
 from __future__ import annotations
@@ -98,7 +98,7 @@ def run_once(
         started = state.get("updated_at") or ""
         fresh = started and now - datetime.fromisoformat(started.replace("Z", "+00:00")) < timedelta(hours=3)
         if fresh and not force:
-            return "Another crawl is marked running in D1; skipping."
+            return "Another crawl is marked running by the Worker; skipping."
     job = Job("requested", None, None) if force else find_job(db, now)
     if job is None:
         return "Nothing to do."

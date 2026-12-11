@@ -8,9 +8,9 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:
 
 kc() { security find-generic-password -a "$USER" -s "openmind-$1" -w 2>/dev/null; }
 
-# Non-secret settings (account/database ids, provider, model) live in $CONF.
+# Non-secret settings (Worker URL, provider, model) live in $CONF.
 [ -f "$CONF" ] && set -a && . "$CONF" && set +a
-export OPENMIND_D1_API_TOKEN="$(kc d1-token)"
+export OPENMIND_RUNNER_KEY="$(kc runner-key)"
 v="$(kc reddit-client-secret)"; [ -n "$v" ] && export OPENMIND_REDDIT_CLIENT_SECRET="$v"
 v="$(kc claude-oauth-token)"; [ -n "$v" ] && export CLAUDE_CODE_OAUTH_TOKEN="$v"
 

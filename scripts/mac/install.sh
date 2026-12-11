@@ -14,8 +14,8 @@ save() { # save <service> <value>
   [ -n "$2" ] && security add-generic-password -U -a "$USER" -s "openmind-$1" -w "$2"
 }
 
-if ! security find-generic-password -a "$USER" -s openmind-d1-token >/dev/null 2>&1; then
-  save d1-token "$(ask 'OpenMind: paste the Cloudflare D1 API token (D1 Edit). It is stored in your Keychain only.')"
+if ! security find-generic-password -a "$USER" -s openmind-runner-key >/dev/null 2>&1; then
+  save runner-key "$(ask 'OpenMind: runner key for the Worker API. It is stored in your Keychain only.')"
 fi
 if ! security find-generic-password -a "$USER" -s openmind-reddit-client-secret >/dev/null 2>&1; then
   save reddit-client-secret "$(ask 'OpenMind (optional): Reddit app client secret. Skip to leave Reddit off.')"
@@ -27,15 +27,15 @@ fi
 if [ ! -f "$CONF" ]; then
   cat > "$CONF" <<CONFEOF
 # Non-secret settings. Secrets are in the macOS Keychain (items named openmind-*).
-OPENMIND_D1_ACCOUNT_ID=__ACCOUNT_ID__
-OPENMIND_D1_DATABASE_ID=__DATABASE_ID__
+# The Mac talks to the Worker API only: no Cloudflare token, no direct database access.
+OPENMIND_RUNNER_URL=https://openmind-api.m-gerashchenko.workers.dev
 # claude_code = Claude Code on your subscription; ollama = local model; heuristic = no LLM.
 OPENMIND_LLM_PROVIDER=claude_code
 OPENMIND_REDDIT_CLIENT_ID=
 OPENMIND_REDDIT_USERNAME=
 CONFEOF
   chmod 600 "$CONF"
-  echo "Wrote $CONF: fill in the D1 account and database ids."
+  echo "Wrote $CONF."
 fi
 
 sed -e "s|__REPO__|$REPO|g" -e "s|__HOME__|$HOME|g" "$REPO/scripts/mac/com.openmind.runner.plist.template" > "$PLIST"
