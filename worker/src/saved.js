@@ -61,6 +61,17 @@ export async function getSocial(db, env, email) {
   return { me, users: [...people.byEmail.values()], ideas };
 }
 
+// A cheap "did anything change?" fingerprint (one query, a few numbers). The site polls this and
+// only fetches /api/social when it differs. Bookmarks use updated_at, likes use created_at, and
+// counts catch deletions; display names are included so a rename shows up too.
+export async function getSocialVersion(db) {
+  const r = (await all(db, `SELECT
+    (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM idea_bookmarks) AS b,
+    (SELECT COUNT(*) || ':' || COALESCE(MAX(created_at), '') FROM idea_likes) AS l,
+    (SELECT COALESCE(GROUP_CONCAT(display_name, '|'), '') FROM user_profiles) AS p`))[0];
+  return { version: `${r.b}/${r.l}/${r.p}` };
+}
+
 function cleanBookmark(body) {
   if (body === null || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "JSON object expected");
   const out = {};
