@@ -111,7 +111,7 @@ async function startCrawl() {
     crawl.open = false; crawl.query = "";
     await loadCrawl();
     toast(crawl.info?.backend === "mac"
-      ? (crawl.info.mac_online ? "Crawl requested. Your Mac picks it up within a few minutes." : "Crawl requested. Your Mac is not online right now; it starts when the Mac is on and awake.")
+      ? (crawl.info.mac_online ? "Crawl requested. Your Mac was told to start." : "Crawl requested, but your Mac did not answer. It starts when the Mac is on and you log in, or at 1:00 AM.")
       : "Crawl started. It usually takes a few minutes; the status updates here.");
     clearTimeout(crawl.timer); crawl.timer = setTimeout(loadCrawl, 8000);
   } catch (e) { toast(e.message); }

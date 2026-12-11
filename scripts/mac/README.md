@@ -1,16 +1,17 @@
 # Nightly crawl on your Mac
 
-The Mac pulls its work from Cloudflare D1. Nothing connects *to* the Mac, so no tunnel is needed.
+The site starts the crawl on your Mac through a Cloudflare Tunnel; the Mac sends results back through the Worker API (`/api/runner/*`). The Mac has no Cloudflare database token. There is no polling.
 
 ```
-site "Run crawl"  ->  Worker writes `crawl_request` in D1  ->  Mac polls D1 every 5 min  ->  crawl  ->  results + status in D1  ->  site
+site "Run crawl" -> Worker saves a request -> Worker calls https://openmind-mac.<your domain>/run-now (key) -> tunnel -> local server on the Mac
+Mac crawls into a temp local DB -> uploads raw signals first, then results -> Worker API (own key) -> site
 ```
 
-* **Nightly:** the same poll also checks for the 1:00 AM New York slot. If the Mac was asleep at 1:00, it runs the missed slot when it wakes (once per night).
-* **Run crawl button:** the site shows "Waiting for the Mac…" until the next poll; "(Mac offline)" if the Mac has not polled for 15 minutes. The request waits.
-* **Mac off or asleep:** nothing runs. Keep it on and awake, or accept the delay.
-* **LLM:** `OPENMIND_LLM_PROVIDER=claude_code` runs `claude -p` (Claude Code, headless, no tools) on your Claude subscription; API-key variables are stripped so it never bills the API. Use `ollama` for a local model, `heuristic` for no LLM. The run records which one was used.
-* **Secrets:** D1 token, Reddit secret and the optional Claude token live in the macOS Keychain (`openmind-*`), entered through hidden dialogs by `install.sh`. Non-secret ids are in `~/.config/openmind/env`. Nothing is committed.
-* **Fallback:** the GitHub workflow `daily-crawl.yml` can still be started by hand. Set the Worker variable `CRAWL_BACKEND=github` to make the site button use it instead.
+* **Starts at:** 1:00 AM New York (written in the Mac's own clock by `install.sh`), at login, and when the site calls through the tunnel. If the Mac is asleep at 1:00 the crawl runs on wake. If it is off, a request waits until the Mac is on and you log in.
+* **Local server:** `openmind mac-serve` listens on `127.0.0.1:8787` only. Its one action, `POST /run-now`, needs the trigger key and cannot take parameters.
+* **Tunnel:** `cloudflared` runs the tunnel `openmind-mac` from the token in the Keychain.
+* **LLM:** `OPENMIND_LLM_PROVIDER=claude_code` runs `claude -p` (Claude Code, headless, no tools) on your Claude subscription; API-key variables are stripped. Use `ollama` for a local model, `heuristic` for none. Each run records which one was used.
+* **Secrets:** runner key, trigger key, tunnel token, Reddit secret and the optional Claude token live in the macOS Keychain (`openmind-*`). The Worker URL is in `~/.config/openmind/env`. Nothing is committed.
+* **Fallback:** the GitHub workflow `daily-crawl.yml` can be started by hand. Set the Worker variable `CRAWL_BACKEND=github` to make the site button use it.
 
-Install: `bash scripts/mac/install.sh` (needs `uv` and `claude` on the Mac, and `claude` logged in). Stop: `bash scripts/mac/uninstall.sh`. Log: `~/Library/Logs/openmind-runner.log`.
+Install: `bash scripts/mac/install.sh` (needs `uv`, `cloudflared` and a logged-in `claude`). Stop: `bash scripts/mac/uninstall.sh`. Logs: `~/Library/Logs/openmind-*.log`. Test now: `bash scripts/mac/run.sh mac-run --force`.
