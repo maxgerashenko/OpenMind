@@ -14,6 +14,7 @@ from openmind.discovery.marketplaces import (
     MicronsCrawler,
 )
 from openmind.discovery.reddit import RedditCrawler
+from openmind.discovery.reviews import AppleReviewsCrawler, WordPressReviewsCrawler
 from openmind.discovery.web import PodcastCrawler, RSSFeedCrawler, WebSearchCrawler
 from openmind.models import CrawlRequest, RawSignal, SourceType
 
@@ -37,6 +38,8 @@ def build_crawlers(
         SourceType.WEB_SEARCH: WebSearchCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.RSS: RSSFeedCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.PODCAST: PodcastCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.APPLE_REVIEWS: AppleReviewsCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.WORDPRESS_REVIEWS: WordPressReviewsCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.EMPIRE_FLIPPERS: EmpireFlippersCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.BUSINESSES_FOR_SALE: BusinessesForSaleCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.MICRONS: MicronsCrawler(user_agent=user_agent, timeout=timeout),

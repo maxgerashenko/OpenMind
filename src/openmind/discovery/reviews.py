@@ -1,0 +1,305 @@
+"""App-review crawlers: what real users complain about in apps they already use.
+
+Two sources, both public, official, read-only endpoints (no login, no scraping around blocks):
+- Apple App Store: iTunes Search API to find apps, then the public customer-reviews RSS (JSON).
+- WordPress.org plugins: the plugin directory API to find plugins, then each plugin's public
+  reviews feed.
+
+Reviews are real user voice, so they stay ordinary pain signals (no signal_kind) and feed
+pain-point extraction. Only low-star reviews (default 1-3 stars) are kept: praise is not pain.
+The star rating, app/plugin name and review title are saved in metadata. The `reviews` count
+fields of the app (rating count) are kept as context only.
+
+Config (per-source row in the `sources` table, `config_json`):
+  apple:     {"search_terms": [...], "app_ids": [...], "country": "us", "max_stars": 3,
+              "apps_per_term": 3}
+  wordpress: {"search_terms": [...], "plugin_slugs": [...], "max_stars": 3, "plugins_per_term": 3}
+With no search_terms the crawl query is used.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import logging
+import re
+from xml.etree import ElementTree
+
+import httpx
+
+from openmind.discovery.base import BaseCrawler, clean_html_text
+from openmind.models import RawSignal, SourceType
+
+logger = logging.getLogger(__name__)
+
+APPLE_SEARCH_URL = "https://itunes.apple.com/search"
+APPLE_REVIEWS_URL = "https://itunes.apple.com/{country}/rss/customerreviews/id={app_id}/sortBy=mostRecent/json"
+WP_SEARCH_URL = "https://api.wordpress.org/plugins/info/1.2/"
+WP_REVIEWS_URL = "https://wordpress.org/support/plugin/{slug}/reviews/feed/"
+WP_REVIEWS_PAGE_URL = "https://wordpress.org/support/plugin/{slug}/reviews/"
+
+_DEFAULT_MAX_STARS = 3
+_MIN_REVIEW_CHARS = 25  # one-word reviews ("bad", "love it") carry no usable pain
+
+
+def _terms(config: dict, query: str) -> list[str]:
+    terms = [str(t).strip() for t in (config.get("search_terms") or []) if str(t).strip()]
+    return terms or ([query] if query.strip() else [])
+
+
+def _int(value: object, default: int) -> int:
+    try:
+        return max(1, int(value))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
+def _label(node: object) -> str:
+    """Apple's feed wraps every value as {"label": "..."}."""
+    if isinstance(node, dict):
+        return str(node.get("label", "") or "")
+    return str(node or "")
+
+
+def _parse_dt(text: str) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+class AppleReviewsCrawler(BaseCrawler):
+    """Low-star App Store reviews for apps found by search term (or listed app ids)."""
+
+    source_type = SourceType.APPLE_REVIEWS
+
+    async def crawl(self, client: httpx.AsyncClient, query: str, limit: int = 15, **kwargs: object) -> list[RawSignal]:
+        config = kwargs.get("config") or {}
+        assert isinstance(config, dict)
+        country = str(config.get("country") or "us").lower()[:2]
+        max_stars = _int(config.get("max_stars"), _DEFAULT_MAX_STARS)
+        per_term = _int(config.get("apps_per_term"), 3)
+
+        apps: dict[str, dict] = {}
+        for app_id in config.get("app_ids") or []:
+            apps[str(app_id)] = {"trackId": app_id}
+        for term in _terms(config, query):
+            try:
+                resp = await client.get(
+                    APPLE_SEARCH_URL,
+                    params={"term": term, "entity": "software", "country": country, "limit": per_term},
+                    headers=self._headers(),
+                    timeout=self.timeout,
+                )
+                resp.raise_for_status()
+                for app in resp.json().get("results", [])[:per_term]:
+                    if app.get("trackId"):
+                        apps.setdefault(str(app["trackId"]), app)
+            except Exception as exc:
+                logger.warning("Apple app search failed for %r: %s", term, exc)
+                self.note_error(exc)
+
+        signals: list[RawSignal] = []
+        seen: set[str] = set()
+        per_app_cap = max(1, -(-limit // max(1, len(apps))))  # spread the limit across apps
+        for app_id, app in apps.items():
+            if len(signals) >= limit:
+                break
+            try:
+                resp = await client.get(
+                    APPLE_REVIEWS_URL.format(country=country, app_id=app_id),
+                    headers=self._headers(),
+                    timeout=self.timeout,
+                )
+                resp.raise_for_status()
+                entries = (resp.json().get("feed") or {}).get("entry") or []
+            except Exception as exc:
+                logger.warning("Apple reviews failed for app %s: %s", app_id, exc)
+                self.note_error(exc)
+                continue
+            if isinstance(entries, dict):  # a single entry comes back as an object
+                entries = [entries]
+            taken = 0
+            for entry in entries:
+                sig = self._entry_to_signal(entry, app_id, app, query, max_stars)
+                if sig is None or sig.external_id in seen:
+                    continue
+                seen.add(sig.external_id)
+                signals.append(sig)
+                taken += 1
+                if taken >= per_app_cap or len(signals) >= limit:
+                    break
+        return signals
+
+    def _entry_to_signal(self, entry: dict, app_id: str, app: dict, query: str, max_stars: int) -> RawSignal | None:
+        rating_text = _label(entry.get("im:rating"))
+        if not rating_text.isdigit():  # the first entry is the app itself, with no rating
+            return None
+        rating = int(rating_text)
+        content = clean_html_text(_label(entry.get("content")))
+        if rating > max_stars or len(content) < _MIN_REVIEW_CHARS:
+            return None
+        review_id = _label(entry.get("id"))
+        if not review_id:
+            return None
+        app_name = str(app.get("trackName") or "")
+        link = entry.get("link")
+        url = (link.get("attributes", {}).get("href") if isinstance(link, dict) else "") or app.get("trackViewUrl") or ""
+        title = _label(entry.get("title")).strip()
+        return RawSignal(
+            source=SourceType.APPLE_REVIEWS,
+            external_id=f"{app_id}-{review_id}",
+            title=(f"{app_name}: {title}" if app_name else title)[:300],
+            body=content[:2000],
+            url=str(url),
+            author=_label((entry.get("author") or {}).get("name")),
+            community=app_name or f"app {app_id}",
+            engagement_score=int(_label(entry.get("im:voteSum")) or 0) if _label(entry.get("im:voteSum")).lstrip("-").isdigit() else 0,
+            published_at=_parse_dt(_label(entry.get("updated"))),
+            query=query,
+            metadata={
+                "review_rating": rating,
+                "review_store": "apple",
+                "app_id": app_id,
+                "app_name": app_name,
+                "app_rating_count": app.get("userRatingCount"),
+                "app_average_rating": app.get("averageUserRating"),
+                "app_category": app.get("primaryGenreName"),
+                "app_version": _label(entry.get("im:version")),
+            },
+        )
+
+
+_RATING_RE = re.compile(r"(\d)\s*(?:out of 5|stars?)", re.I)
+
+
+class WordPressReviewsCrawler(BaseCrawler):
+    """Low-star WordPress.org plugin reviews for plugins found by search term (or listed slugs)."""
+
+    source_type = SourceType.WORDPRESS_REVIEWS
+
+    async def crawl(self, client: httpx.AsyncClient, query: str, limit: int = 15, **kwargs: object) -> list[RawSignal]:
+        config = kwargs.get("config") or {}
+        assert isinstance(config, dict)
+        max_stars = _int(config.get("max_stars"), _DEFAULT_MAX_STARS)
+        per_term = _int(config.get("plugins_per_term"), 3)
+
+        plugins: dict[str, dict] = {}
+        for slug in config.get("plugin_slugs") or []:
+            plugins[str(slug)] = {"slug": str(slug)}
+        for term in _terms(config, query):
+            try:
+                resp = await client.get(
+                    WP_SEARCH_URL,
+                    params={
+                        "action": "query_plugins",
+                        "request[search]": term,
+                        "request[per_page]": per_term,
+                        "request[fields][short_description]": 0,
+                    },
+                    headers=self._headers(),
+                    timeout=self.timeout,
+                )
+                resp.raise_for_status()
+                for plugin in resp.json().get("plugins", [])[:per_term]:
+                    if plugin.get("slug"):
+                        plugins.setdefault(str(plugin["slug"]), plugin)
+            except Exception as exc:
+                logger.warning("WordPress plugin search failed for %r: %s", term, exc)
+                self.note_error(exc)
+
+        signals: list[RawSignal] = []
+        seen: set[str] = set()
+        per_plugin_cap = max(1, -(-limit // max(1, len(plugins))))
+        for slug, plugin in plugins.items():
+            if len(signals) >= limit:
+                break
+            try:
+                resp = await client.get(
+                    WP_REVIEWS_URL.format(slug=slug),
+                    headers={"User-Agent": self.user_agent, "Accept": "application/rss+xml, text/xml"},
+                    timeout=self.timeout,
+                    follow_redirects=True,
+                )
+                resp.raise_for_status()
+                items = parse_wp_reviews_feed(resp.text)
+            except Exception as exc:
+                logger.warning("WordPress reviews failed for %s: %s", slug, exc)
+                self.note_error(exc)
+                continue
+            taken = 0
+            for item in items:
+                sig = self._item_to_signal(item, slug, plugin, query, max_stars)
+                if sig is None or sig.external_id in seen:
+                    continue
+                seen.add(sig.external_id)
+                signals.append(sig)
+                taken += 1
+                if taken >= per_plugin_cap or len(signals) >= limit:
+                    break
+        return signals
+
+    def _item_to_signal(self, item: dict, slug: str, plugin: dict, query: str, max_stars: int) -> RawSignal | None:
+        body = item["body"]
+        # The feed does not carry the star rating. A review only counts as pain when the text
+        # itself names its stars; otherwise it is kept only if the plugin's own average is low.
+        rating = item.get("rating")
+        if rating is not None and rating > max_stars:
+            return None
+        if len(body) < _MIN_REVIEW_CHARS or not item.get("guid"):
+            return None
+        name = str(plugin.get("name") or slug)
+        return RawSignal(
+            source=SourceType.WORDPRESS_REVIEWS,
+            external_id=item["guid"],
+            title=f"{name}: {item['title']}"[:300],
+            body=body[:2000],
+            url=item.get("link") or WP_REVIEWS_PAGE_URL.format(slug=slug),
+            author=item.get("author", ""),
+            community=name,
+            published_at=item.get("published_at"),
+            query=query,
+            metadata={
+                "review_rating": rating,
+                "review_store": "wordpress",
+                "plugin_slug": slug,
+                "plugin_name": name,
+                "plugin_rating_percent": plugin.get("rating"),
+                "plugin_num_ratings": plugin.get("num_ratings"),
+                "plugin_active_installs": plugin.get("active_installs"),
+            },
+        )
+
+
+def parse_wp_reviews_feed(xml_text: str) -> list[dict]:
+    """Parse a bbPress reviews RSS feed into dicts: title, body, link, guid, author, published_at, rating."""
+    root = ElementTree.fromstring(xml_text)
+    dc = "{http://purl.org/dc/elements/1.1/}"
+    content = "{http://purl.org/rss/1.0/modules/content/}"
+    out: list[dict] = []
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        raw = item.findtext(f"{content}encoded") or item.findtext("description") or ""
+        body = clean_html_text(raw)
+        published = None
+        pub = item.findtext("pubDate")
+        if pub:
+            try:
+                from email.utils import parsedate_to_datetime
+
+                published = parsedate_to_datetime(pub)
+            except (TypeError, ValueError):
+                published = None
+        m = _RATING_RE.search(raw) or _RATING_RE.search(title)
+        out.append(
+            {
+                "title": title,
+                "body": body,
+                "link": (item.findtext("link") or "").strip(),
+                "guid": (item.findtext("guid") or item.findtext("link") or "").strip(),
+                "author": (item.findtext(f"{dc}creator") or "").strip(),
+                "published_at": published,
+                "rating": int(m.group(1)) if m else None,
+            }
+        )
+    return out

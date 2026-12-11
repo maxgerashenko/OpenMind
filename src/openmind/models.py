@@ -33,6 +33,9 @@ class SourceType(str, Enum):
     BUY_MICRO_STARTUPS = "buymicrostartups"
     # Founder-interview podcast episodes (config.rss_urls on the source row).
     PODCAST = "podcast"
+    # App reviews: real users complaining about apps/plugins they use (stay ordinary pain signals).
+    APPLE_REVIEWS = "applereviews"
+    WORDPRESS_REVIEWS = "wordpressreviews"
 
 
 class SignalKind:

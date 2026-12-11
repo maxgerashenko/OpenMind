@@ -4,7 +4,7 @@ import io
 from openmind.cli import main
 from openmind.export import export_history_csv
 from openmind.models import BusinessIdea, CriterionScore, DiscoveryRun, SourceType
-from openmind.sources import MARKETPLACE_SEED_ROWS
+from openmind.sources import MARKETPLACE_SEED_ROWS, REVIEWS_SEED_ROWS
 from openmind.storage.db import Database
 
 
@@ -51,10 +51,10 @@ def test_sources_table_seeded_and_exported(tmp_path):
 
     db = Database(tmp_path / "s.db")
     Database(tmp_path / "s.db")  # re-init must be idempotent
-    assert {s.id for s in db.list_sources()} == {"hackernews", "reddit", "web", "rss"} | {r[0] for r in MARKETPLACE_SEED_ROWS}
+    assert {s.id for s in db.list_sources()} == {"hackernews", "reddit", "web", "rss"} | {r[0] for r in MARKETPLACE_SEED_ROWS} | {r[0] for r in REVIEWS_SEED_ROWS}
     assert {s.id for s in db.list_sources(enabled_only=True)} == {
         "hackernews", "reddit", "empireflippers", "businessesforsale", "microns",
-        "buymicrostartups", "podcast",
+        "buymicrostartups", "podcast", "applereviews", "wordpressreviews",
     }
     _seed(db, "r1", "my query")  # latest run's query no longer drives the payload
     db.save_signals("r1", [RawSignal(source=SourceType.HACKER_NEWS, external_id="1", title="t", url="https://x")])
