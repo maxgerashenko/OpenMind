@@ -38,7 +38,9 @@ jobs:
         working-directory: worker
       - name: Skip deploy when Cloudflare secrets are not set
         if: env.HAS_CF_SECRETS != 'true'
-        run: echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set; skipping deploy (tests passed)."
+        run: |
+          echo "::error::The Worker was NOT deployed: repo secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not set (tests passed). Add them under Settings > Secrets and variables > Actions, then re-run this workflow."
+          exit 1
       - id: wrangler
         if: env.HAS_CF_SECRETS == 'true'
         uses: cloudflare/wrangler-action@v3
