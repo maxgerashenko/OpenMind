@@ -48,7 +48,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
-          command: deploy
+          # --keep-vars: GOOGLE_CLIENT_ID and MAC_TRIGGER_URL live in the Cloudflare dashboard, not in
+          # wrangler.toml; without this flag a deploy deletes them and sign-in breaks.
+          command: deploy --keep-vars
       - name: Record Worker URL in docs/config.js
         id: cfg
         if: env.HAS_CF_SECRETS == 'true'
@@ -57,7 +59,7 @@ jobs:
         run: |
           echo "Deployed: $URL"
           [[ "$URL" =~ ^https://[A-Za-z0-9.-]+$ ]] || { echo "Unexpected URL"; exit 1; }
-          printf '// Public URL of the deployed Worker (written by deploy-worker.yml). Empty = CSV only.\nwindow.OPENMIND_API_URL = "%s";\n' "$URL" > docs/config.js
+          printf '// Public URL of the deployed Worker (also maintained by deploy-worker.yml). Empty = CSV only.\nwindow.OPENMIND_API_URL = "%s";\n' "$URL" > docs/config.js
           if git diff --quiet docs/config.js; then echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           git config user.name "openmind-bot"
           git config user.email "openmind-bot@users.noreply.github.com"
