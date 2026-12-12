@@ -591,6 +591,9 @@ function IdeaPane(id, head) {
   // With unsaved board changes the points are recomputed here; otherwise the server's numbers are shown.
   const ev = b.draft ? evaluate(i.scores, b) : { score: i.score, verdict: i.verdict, failed: i.failed, unscored: i.unscored || [], not_assessable: i.not_assessable || [], breakdown: d.breakdown };
   const meta = Object.fromEntries(d.breakdown.map(x => [x.id, x]));
+  // Average points per hypothesis over the latest run's ideas, on this board's weights (drawn as a line on each bar).
+  const all = latestIdeas(), avg = {};
+  if (all?.length) for (const o of all) for (const x of evaluate(o.scores, b).breakdown) { const t = avg[x.id] ||= { points: 0, score: 0 }; t.points += x.points / all.length; t.score += (x.score ?? 5) / all.length; }
   return h("aside", { class: "pane wide" }, head("Idea", i.title), i.target_icp ? h("p", { class: "sub" }, h("b", {}, "For: "), i.target_icp) : null, h("p", {}, i.one_liner),
     linkLines(d, i),
     h("div", { class: "scoreline" }, h("b", { class: "bigscore" }, fx(ev.score)), h("span", { class: "sub" }, `of 100 on ${b.name}${b.draft ? " (unsaved weights)" : ""}`), Verdict(ev.verdict)),
@@ -600,10 +603,13 @@ function IdeaPane(id, head) {
     ev.unscored.length ? h("div", { class: "warn" }, "Minimum not checked, no score yet: " + ev.unscored.map(f => `${short(f.id)} (needs ${f.min})`).join(", ") + ". The idea cannot be selected until it is scored.") : null,
     h("h3", {}, "Where the score comes from"), h("p", { class: "sub" }, `Hypothesis score × weight = points. Scored on ${fmtDate(i.run_created_at)}${d.scoring_mode ? ", " + d.scoring_mode + " mode" : ""}.`),
     h("div", { class: "contrib" }, ev.breakdown.map(x => {
-      const bad = ev.failed.some(f => f.id === x.id), m = meta[x.id] || {};
-      return h("button", { class: "crow" + (bad ? " fail" : ""), title: [m.formula && "Formula: " + m.formula, m.rationale].filter(Boolean).join("\n"), onclick: () => { state.view = "flow"; select("hypothesis", x.id); } },
-        h("span", {}, short(x.id)), h("span", { class: "cx" }, `${x.score == null ? "5.0*" : fx(x.score)} × ${Math.round(x.weight_pct)}%`), h("span", { class: "bt" }, h("span", { class: "bf", style: `width:${Math.min(100, x.points / 20 * 100)}%` })), h("b", {}, fx(x.points)));
+      const bad = ev.failed.some(f => f.id === x.id), m = meta[x.id] || {}, av = avg[x.id];
+      const cmp = av ? `Average of ${all.length} ideas: ${fx(av.points)} points (score ${fx(av.score)}). This idea is ${x.points > av.points + .05 ? "above" : x.points < av.points - .05 ? "below" : "at"} average.` : null;
+      return h("button", { class: "crow" + (bad ? " fail" : ""), title: [cmp, m.formula && "Formula: " + m.formula, m.rationale].filter(Boolean).join("\n"), onclick: () => { state.view = "flow"; select("hypothesis", x.id); } },
+        h("span", {}, short(x.id)), h("span", { class: "cx" }, `${x.score == null ? "5.0*" : fx(x.score)} × ${Math.round(x.weight_pct)}%`), h("span", { class: "btw" }, h("span", { class: "bt" }, h("span", { class: "bf", style: `width:${Math.min(100, x.points / 20 * 100)}%` })),
+          av ? h("span", { class: "avgm", style: `left:${Math.min(100, av.points / 20 * 100)}%`, "aria-label": cmp }) : null), h("b", {}, fx(x.points)));
     })),
+    all?.length ? h("p", { class: "sub avgkey" }, h("span", { class: "avgm" }), `avg = average of the ${all.length} ideas in the latest run. Hover a row for the numbers.`) : null,
     ev.breakdown.some(x => x.score == null) ? h("p", { class: "sub" }, "* No score was recorded, so it counts as 5.") : null,
     h("details", { class: "why" }, h("summary", {}, "Formula and reasoning per hypothesis"), d.breakdown.map(x => h("div", { class: "dsec" }, h("h3", {}, x.name), h("p", { class: "mono" }, x.formula), x.rationale ? h("p", {}, x.rationale) : null,
       h("p", { class: "sub" }, x.inputs_used == null ? "Inputs used were not recorded for this run." : x.inputs_used.length ? "Inputs used: " + x.inputs_used.map(f => input(f)?.label || f).join(", ") : "No inputs connected when this was scored.")))),
