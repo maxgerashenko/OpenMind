@@ -22,23 +22,32 @@ def clean_html_text(raw_html: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+# Hosts whose published limit is slower than the default pace. Apple's iTunes Search / reviews
+# endpoints allow about 20 calls a minute, so leave at least 3.5 s between calls (17 a minute at
+# most, fewer with the random extra wait). This only ever slows requests down.
+HOST_MIN_DELAY: dict[str, float] = {"itunes.apple.com": 3.5}
+
+
 class PoliteClient(httpx.AsyncClient):
     """HTTP client that spaces out requests to the same host.
 
     Each request to a host waits until at least `delay` seconds (plus up to `jitter` random
     seconds) have passed since the previous request to that host. Different hosts do not wait
-    for each other. delay=0 turns it off.
+    for each other. Hosts in `host_delays` (default HOST_MIN_DELAY) wait at least that long even
+    when `delay` is shorter. delay=0 turns all waiting off (tests).
     """
 
     def __init__(
         self, *args: object, delay: float = 1.0, jitter: float = 2.0,
-        retries: int = 1, retry_wait: float = 5.0, **kwargs: object,
+        retries: int = 1, retry_wait: float = 5.0, host_delays: dict[str, float] | None = None,
+        **kwargs: object,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._retries = max(0, retries)
         self._retry_wait = max(0.0, retry_wait)
         self._delay = max(0.0, delay)
         self._jitter = max(0.0, jitter)
+        self._host_delays = dict(HOST_MIN_DELAY if host_delays is None else host_delays)
         self._next_ok: dict[str, float] = {}
         self._lock = asyncio.Lock()
 
@@ -49,7 +58,8 @@ class PoliteClient(httpx.AsyncClient):
             async with self._lock:
                 now = time.monotonic()
                 start = max(now, self._next_ok.get(host, 0.0))
-                self._next_ok[host] = start + self._delay + random.uniform(0, self._jitter)
+                gap = max(self._delay, self._host_delays.get(host, 0.0))
+                self._next_ok[host] = start + gap + random.uniform(0, self._jitter)
             wait = start - time.monotonic()
             if wait > 0:
                 await asyncio.sleep(wait)

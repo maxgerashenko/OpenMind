@@ -97,6 +97,10 @@ BACKFILL_DAYS = 183  # about 6 months
 MAX_POST_AGE_YEARS = 3
 BACKFILL_SLICE_DAYS = 7  # one week per slice
 BACKFILL_SOURCES = {"hackernews"}
+# Sources that return only items newer than their last crawl. A small or empty answer is normal for
+# them, so the "Went quiet" check does not compare their counts. The podcast reads its archive once
+# and then only new episodes (about one a week).
+DATE_LIMITED_SOURCES = BACKFILL_SOURCES | {"podcast"}
 BACKFILL_MIN_GAP = timedelta(minutes=55)  # between two slices of a source: one per hour, with slack for the run time (doubles per back-off level)
 BACKFILL_DELAY = 3.0  # seconds between requests to one host while backfilling ...
 BACKFILL_JITTER = 42.0  # ... plus up to this much random: 3 to 45 s (both double per back-off level)
@@ -186,12 +190,16 @@ def _drop_older_than_cutoff(
     until: dict[str, datetime] | None = None,
 ) -> tuple[list[RawSignal], list[dict]]:
     """Keep only items published after the source's last crawl. Items with no publish date stay
-    (the already-seen check handles them)."""
+    (the already-seen check handles them). Listings and interviews stay too: their date says when
+    the business was listed or the episode aired, and their crawlers read history in steps (sold
+    listings page by page, the episode archive once), so "new" for them means "not stored yet"."""
     until = until or {}
 
     def old(s: RawSignal) -> bool:
         cut = since.get(s.source.value)
         if not cut or not s.published_at:
+            return False
+        if s.metadata.get("signal_kind") in (SignalKind.LISTING, SignalKind.INTERVIEW):
             return False
         pub = s.published_at if s.published_at.tzinfo else s.published_at.replace(tzinfo=timezone.utc)
         return pub <= cut or (s.source.value in until and pub > until[s.source.value])
@@ -301,7 +309,7 @@ async def run_discovery_pipeline(
             reddit_user_agent=cfg.reddit_user_agent,
             trustmrr_api_key=cfg.trustmrr_api_key,
         )
-        source_report = _flag_silent_sources(source_report, db, set(BACKFILL_SOURCES))
+        source_report = _flag_silent_sources(source_report, db, DATE_LIMITED_SOURCES)
         signals, source_report = _drop_older_than_cutoff(signals, source_report, since, {k: b for k, (_, b) in windows.items()})
         signals, source_report = _drop_too_old(signals, source_report, started_at)
         # Posts an earlier crawl already stored are not saved again: the nightly crawl would

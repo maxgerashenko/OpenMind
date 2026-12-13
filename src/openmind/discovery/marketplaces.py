@@ -7,13 +7,15 @@ pipeline excludes listings from pain-point extraction.
 Conduct: public, server-rendered pages that robots.txt allows; the crawler identifies itself with
 the configured User-Agent. Paginated sites are walked page by page (the shared PoliteClient waits a
 random 1-3 s between requests to a host), at most MAX_PAGES pages, and a 429/403/challenge answer
-stops that source's pagination, is reported, and is never bypassed or retried. Listings have no
-publish date, so "new" means "not seen before": the dedupe key is (source, external_id) where the
-external id is a hash of the listing URL, so re-crawling the same pages adds nothing.
+stops that source's pagination, is reported, and is never bypassed or retried. "New" means "not
+seen before": the dedupe key is (source, external_id) where the external id is a hash of the
+listing URL, so re-crawling the same pages adds nothing. Where a site gives a listing date
+(Empire Flippers, AppAcquire) it is saved as the publish date; the since-last-run cut does not
+apply to listings.
 """
 
 from hashlib import sha1
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import logging
 import re
@@ -105,7 +107,11 @@ class ListingCrawler(BaseCrawler):
 
 
 class EmpireFlippersCrawler(ListingCrawler):
-    """Empire Flippers application-business listings (server-rendered cards)."""
+    """Empire Flippers software-like listings from its public listings API: for sale now, plus the
+    sold-listings history read a few pages per run.
+
+    Config: {"sold_pages_per_run": 5}  (0 turns the sold history off)
+    """
 
     source_type = SourceType.EMPIRE_FLIPPERS
     page_url = "https://empireflippers.com/marketplace/application-businesses-for-sale/"
@@ -113,10 +119,19 @@ class EmpireFlippersCrawler(ListingCrawler):
     # public listings API (robots.txt allows it; one request per 100 listings).
     api_url = "https://api.empireflippers.com/api/v1/listings/list"
     API_PAGE_SIZE = 100
+    # Sold history: about 2,700 listings of every business type (27 pages of 100, checked live
+    # 2026-12-13). Read SOLD_PAGES_PER_RUN pages a run and remember the next page (`next_cursor`,
+    # stored by the pipeline), so the whole history arrives over about a week instead of in one
+    # burst. After the last page it starts again at page 1, which also picks up newly sold listings.
+    SOLD_PAGES_PER_RUN = 5
 
     # The API lists every business type (Amazon FBA, ecommerce, content sites...; 160 in all, only 4
     # tagged "Application"). Keep the software-like ones: apps and subscription businesses.
     KEEP_MONETIZATIONS = ("application", "subscription", "saas", "software", "digital product")
+
+    def __init__(self, user_agent: str, timeout: float = 20.0) -> None:
+        super().__init__(user_agent, timeout)
+        self.next_cursor: int | None = None
 
     @staticmethod
     def _names(value: object, key: str) -> list[str]:
@@ -128,13 +143,29 @@ class EmpireFlippersCrawler(ListingCrawler):
                 out.append(str(name))
         return out
 
-    def parse_api(self, data: object, query: str) -> list[RawSignal]:
-        """Software-like, still-for-sale listings from the API JSON. Numbers arrive as strings."""
+    @staticmethod
+    def _date(value: object) -> datetime | None:
+        if not isinstance(value, str) or not value:
+            return None
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+    def parse_api(self, data: object, query: str, status: str = "For Sale") -> list[RawSignal]:
+        """Software-like listings with the given status from the API JSON. Numbers may be strings.
+
+        The listing date (first_listed_at, else created_at) becomes the publish date. A sold listing
+        gets its own id, so a business first stored while for sale is stored again once it sells.
+        The API gives no sale date and no sale price: `asking_price` is the last list price.
+        """
         body = data.get("data", data) if isinstance(data, dict) else {}
         rows = body.get("listings", []) if isinstance(body, dict) else []
+        sold = status.lower() == "sold"
         out: list[RawSignal] = []
         for row in rows:
-            if not isinstance(row, dict) or str(row.get("listing_status", "")).lower() != "for sale":
+            if not isinstance(row, dict) or str(row.get("listing_status", "")).lower() != status.lower():
                 continue
             monetizations = self._names(row.get("monetizations"), "monetization")
             if not any(k in m.lower() for m in monetizations for k in self.KEEP_MONETIZATIONS):
@@ -151,52 +182,103 @@ class EmpireFlippersCrawler(ListingCrawler):
 
             niche = ", ".join(self._names(row.get("niches"), "niche"))
             mult = row.get("annual_listing_multiple")
-            out.append(
-                _listing(
-                    self.source_type,
-                    urljoin(self.page_url, f"/listing/{number}/"),
-                    f"Empire Flippers #{number}: {niche} {' / '.join(monetizations).lower()} business",
-                    str(row.get("summary") or row.get("public_title") or niche),
-                    query,
-                    niche=niche or None,
-                    monetization=", ".join(monetizations) or None,
-                    asking_price=num("listing_price"),
-                    net_profit=num("average_annual_net_profit"),
-                    monthly_revenue=num("average_monthly_gross_revenue"),
-                    ttm_revenue=num("average_annual_gross_revenue"),
-                    multiple=f"{mult}x" if mult else None,
-                )
+            listed = self._date(row.get("first_listed_at")) or self._date(row.get("created_at"))
+            url = urljoin(self.page_url, f"/listing/{number}/")
+            sig = _listing(
+                self.source_type,
+                url,
+                f"Empire Flippers #{number}{' (sold)' if sold else ''}: "
+                f"{niche} {' / '.join(monetizations).lower()} business",
+                str(row.get("summary") or row.get("public_title") or niche),
+                query,
+                niche=niche or None,
+                monetization=", ".join(monetizations) or None,
+                asking_price=num("listing_price"),
+                net_profit=num("average_annual_net_profit"),
+                monthly_revenue=num("average_monthly_gross_revenue"),
+                ttm_revenue=num("average_annual_gross_revenue"),
+                multiple=f"{mult}x" if mult else None,
+                listing_status="sold" if sold else "for_sale",
+                first_listed_at=row.get("first_listed_at") or None,
+                created_at=row.get("created_at") or None,
+                days_on_marketplace=row.get("days_on_marketplace"),
+                first_made_money_at=row.get("first_made_money_at") or None,
             )
+            if sold:
+                sig.external_id = sha1(f"{url}#sold".encode("utf-8")).hexdigest()[:16]
+            sig.published_at = listed
+            out.append(sig)
         return out
 
+    async def _api_page(self, client, page: int, status: str) -> dict | None:
+        try:
+            resp = await client.get(
+                self.api_url,
+                params={"page": page, "limit": self.API_PAGE_SIZE, "listing_status": status},
+                headers={"User-Agent": self.user_agent, "Accept": "application/json"},
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            body = resp.json()
+        except Exception as exc:
+            logger.warning("empireflippers API failed (%s page %d): %s", status, page, exc)
+            self.note_error(exc)
+            return None
+        return body if isinstance(body, dict) else {}
+
+    @staticmethod
+    def _last_page(body: dict, page: int) -> bool:
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        pages = data.get("pages")
+        return not data.get("listings") or (isinstance(pages, int) and page >= pages)
+
     async def crawl(self, client, query, limit=15, **kwargs):
+        config = kwargs.get("config") if isinstance(kwargs.get("config"), dict) else {}
+        self.next_cursor = None
         out: list[RawSignal] = []
         seen: set[str] = set()
-        for page in range(1, self.MAX_PAGES + 1):
-            try:
-                resp = await client.get(
-                    self.api_url,
-                    params={"page": page, "limit": self.API_PAGE_SIZE, "listing_status": "For Sale"},
-                    headers={"User-Agent": self.user_agent, "Accept": "application/json"},
-                    timeout=self.timeout,
-                )
-                resp.raise_for_status()
-                body = resp.json()
-            except Exception as exc:
-                logger.warning("empireflippers API failed: %s", exc)
-                self.note_error(exc)
-                break
-            fresh = [x for x in self.parse_api(body, query) if x.external_id not in seen]
+
+        def add(rows: list[RawSignal]) -> None:
+            fresh = [x for x in rows if x.external_id not in seen]
             seen.update(x.external_id for x in fresh)
             out.extend(fresh)
-            pages = (body.get("data") or {}).get("pages") if isinstance(body, dict) else None
-            raw_rows = ((body.get("data") or body) if isinstance(body, dict) else {}).get("listings") or []
-            if not raw_rows or (isinstance(pages, int) and page >= pages):
+
+        api_ok = True
+        for page in range(1, self.MAX_PAGES + 1):
+            body = await self._api_page(client, page, "For Sale")
+            if body is None:
+                api_ok = False
                 break
-        if out:
-            return out[: self.MAX_LISTINGS]
-        # API unreachable or unreadable: fall back to the 4 server-rendered cards.
-        return await super().crawl(client, query, limit, **kwargs)
+            add(self.parse_api(body, query))
+            if self._last_page(body, page):
+                break
+        if not out:
+            # API unreachable or unreadable: fall back to the 4 server-rendered cards.
+            out = list(await super().crawl(client, query, limit, **kwargs))
+        if api_ok:
+            await self._crawl_sold(client, query, config, add)
+        return out[: self.MAX_LISTINGS]
+
+    async def _crawl_sold(self, client, query: str, config: dict, add) -> None:
+        """Read the next few pages of the sold history; stop at the first failed page."""
+        try:
+            per_run = int(config.get("sold_pages_per_run", self.SOLD_PAGES_PER_RUN))
+        except (TypeError, ValueError):
+            per_run = self.SOLD_PAGES_PER_RUN
+        per_run = max(0, min(per_run, 30))
+        page = int(config["cursor"]) if str(config.get("cursor") or "").isdigit() else 1
+        page = max(1, page)
+        for _ in range(per_run):
+            body = await self._api_page(client, page, "Sold")
+            if body is None:
+                return  # keep the stored cursor: the next run retries this page
+            add(self.parse_api(body, query, status="Sold"))
+            if self._last_page(body, page):
+                page = 1
+                self.next_cursor = page
+                return
+            page += 1
+            self.next_cursor = page
 
     def parse(self, html: str, query: str) -> list[RawSignal]:
         soup = BeautifulSoup(html, "html.parser")
