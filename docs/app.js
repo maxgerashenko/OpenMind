@@ -340,6 +340,12 @@ function connect(a, key) {
 }
 const setSource = (x, enabled) => write(() => api("PATCH", "/api/sources/" + encodeURIComponent(x.id), { enabled }), `${x.name} is ${enabled ? "active" : "not active"}.${NEXT}`);
 
+// Why a source is not collecting: the stored reason, shown only while the source is off, or on but
+// its last crawl failed or it has never collected anything.
+function inactiveReason(x) {
+  if (!x.inactive_reason) return "";
+  return !x.enabled || x.last_run?.status === "failed" || !x.signals ? x.inactive_reason : "";
+}
 function sourceIssue(x) {
   if (!x.has_crawler) return "no crawler";
   if (x.last_run?.status === "failed") return "failed";
@@ -379,6 +385,7 @@ function nodeBody(n) {
         h("label", { class: "sw mini-sw", title: x.enabled ? "Active" : "Not active" },
           h("input", { type: "checkbox", checked: x.enabled, disabled: !canEdit(), "aria-label": x.name + " active", onchange: () => setSource(x, !x.enabled) }), h("span", { class: "tr" })),
         x.enabled ? "Active" : "Not active", issue ? " · " + issue : "", h("span", { class: "grow" }), h("b", {}, num(x.signals))),
+      inactiveReason(x) ? h("div", { class: "nwhy", title: "Why it is not collecting: " + inactiveReason(x) }, inactiveReason(x)) : null,
       backfillBar(x)];
   }
   if (n.type === "dataset") return [h("div", { class: "nt" }, flow.dataset.label), h("div", { class: "bign" }, num(flow.dataset.signals)), h("div", { class: "nm" }, `posts, ${flow.dataset.active_sources} active sources`)];
@@ -508,6 +515,7 @@ function Pane() {
     const lr = x.last_run;
     return h("aside", { class: "pane" }, head("Source", x.name), h("p", { class: "sub" }, x.description),
       h("div", { class: "kvs" }, kv("Status", x.enabled ? "Active" : "Not active"), kv("Signals", num(x.signals)), kv("Last crawl", fmtDate(x.last_crawled_at)), kv("Id", x.id)),
+      inactiveReason(x) ? h("div", { class: "why" }, h("b", {}, "Why it is not collecting"), h("span", {}, inactiveReason(x))) : null,
       h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.supports_history ? "Fills from today back to 6 months ago, one week at a time, overnight." : x.has_crawler ? (x.estimated_total?.applies ? "No history: this source only gives what is there now. The bar shows collected listings out of the estimated total." : "No history: this source only gives what is there now.") : "No crawler exists for this source yet.")),
       (() => { const f = healthFlags(lr); return f ? h("div", {}, h("h3", {}, "Health, last run"),
         h("div", { class: "kvs" }, kv("Posts returned", num(f.returned)), kv("With dates", f.returned ? f.d + "%" : "–"), kv("With engagement", f.returned ? f.e + "%" : "–")),
@@ -530,7 +538,7 @@ function Pane() {
     return h("aside", { class: "pane" }, head("Sources", "All sources", edit ? h("button", { class: "btn sm", onclick: () => { state.adding = !state.adding; render(); } }, state.adding ? "Cancel" : "Add source") : null),
       state.adding && edit ? AddForm() : null,
       h("ul", { class: "plist" }, flow.sources.map(x => h("li", {}, h("button", { class: "prow", onclick: () => select("source", x.id) }, h("span", { class: "dot" + (x.enabled ? " on" : "") }),
-        h("span", { class: "grow" }, h("b", {}, x.name), h("small", {}, (x.enabled ? "Active" : "Not active") + (sourceIssue(x) ? " · " + sourceIssue(x) : "") + " · last crawl " + fmtDate(x.last_crawled_at))), h("b", {}, num(x.signals)))))),
+        h("span", { class: "grow" }, h("b", {}, x.name), h("small", {}, (x.enabled ? "Active" : "Not active") + (sourceIssue(x) ? " · " + sourceIssue(x) : "") + " · last crawl " + fmtDate(x.last_crawled_at)), inactiveReason(x) ? h("small", { class: "whyl" }, inactiveReason(x)) : null), h("b", {}, num(x.signals)))))),
       h("p", { class: "sub" }, lr ? `Crawl status: last run ${fmtDateTime(lr.created_at)}, ${lr.status}${lr.error ? " (" + lr.error + ")" : ""}. ${flow.dataset.active_sources} sources active${failed ? ", " + failed + " failed" : ""}.` : "Crawl status: no run yet."));
   }
   if (sel.type === "dataset") {

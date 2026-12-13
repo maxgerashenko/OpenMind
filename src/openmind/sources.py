@@ -65,6 +65,11 @@ BUILDINPUBLIC_DESCRIPTION = (
 )
 BUILDINPUBLIC_CONFIG = json.dumps({"pages_per_run": 3})
 
+FLIPPA_DESCRIPTION = (
+    "Business marketplace. Not crawled: Flippa's terms of service forbid robots, data mining and copying "
+    "listings or prices without its written consent, even though robots.txt allows the pages."
+)
+
 # Marketplace and founder-content sources added after probing each site's robots.txt and page
 # (2026-12-10). Enabled = a crawler exists and was verified against the live page.
 MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
@@ -85,7 +90,7 @@ MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
      json.dumps({"rss_urls": ["https://nathanlatkathetop.libsyn.com/rss"]}), _MKT_AT),
     ("acquire", "Acquire.com (mobile apps)", "Startup marketplace." + _JS,
      "https://acquire.com/mobile-apps-for-sale/", 0, "{}", _MKT_AT),
-    ("flippa", "Flippa", "Business marketplace; robots.txt allows search pages." + _JS,
+    ("flippa", "Flippa", FLIPPA_DESCRIPTION,
      "https://flippa.com/search", 0, "{}", _MKT_AT),
     ("dealslide", "DealSlide (mobile apps)", "Mobile apps for sale." + _BLOCKED,
      "https://dealslide.com/mobile-apps-for-sale", 0, "{}", _MKT_AT),
@@ -132,12 +137,30 @@ REVIEWS_SEED_ROWS: list[tuple[Any, ...]] = [
 SEED_ROWS += REVIEWS_SEED_ROWS
 
 
+# Why a source is not collecting, as a short label for the Flow chip and the source pane (column
+# sources.inactive_reason, migration 0015). The site shows it only while the source is off or its
+# last crawl collected nothing, so a label can stay stored after the source starts working.
+INACTIVE_REASONS: dict[str, str] = {
+    "reddit": "Waiting for Reddit API approval",
+    "web": "DuckDuckGo blocks automated requests",
+    "rss": "No feeds added yet",
+    "acquire": "Needs an account, no public API",
+    "flippa": "Terms forbid crawling without written permission",
+    "dealslide": "Blocked by the site's bot check",
+    "bizbuysell": "Blocked by the site's bot check",
+    "starterstory": "Content is behind a login",
+}
+# Only fills an empty label, so a reason edited in the table is never overwritten.
+INACTIVE_REASON_SEED_SQL = "UPDATE sources SET inactive_reason = ? WHERE id = ? AND inactive_reason = ''"
+
+
 class Source(BaseModel):
     id: str
     name: str
     description: str = ""
     url: str = ""
     enabled: bool = True
+    inactive_reason: str = ""
     config: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
 
@@ -150,5 +173,6 @@ class Source(BaseModel):
         return cls(
             id=row["id"], name=row["name"], description=row["description"], url=row["url"],
             enabled=bool(row["enabled"]), config=config,
+            inactive_reason=(row["inactive_reason"] if "inactive_reason" in row.keys() else "") or "",
             created_at=datetime.fromisoformat(row["created_at"]) if row["created_at"] else None,
         )

@@ -62,6 +62,7 @@ function makeEnv() {
   run("INSERT INTO idea_inputs VALUES ('idea_hi', 'run_2', 'pain_words', 2, 'frustrated, invoice')");
   run("INSERT INTO run_sources VALUES ('run_2', 'hackernews', 'ok', 1, '', 40, 30, 10)");
   run("INSERT INTO run_sources (run_id, source_id, status, signal_count, error) VALUES ('run_2', 'flippa', 'failed', 0, 'HTTP 403')");
+  run("UPDATE sources SET inactive_reason = 'Terms forbid crawling without written permission' WHERE id = 'flippa'");
   run("INSERT INTO run_flow VALUES ('run_2', 'heuristic', '{\"pain_urgency\":[\"pain_words\",\"upvotes\"]}')");
   return { env: { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: "me@example.com", DB: d1(sqlite) }, sqlite };
 }
@@ -439,6 +440,18 @@ test("GET /api/flow exposes backfill per source", async () => {
   assert.equal(by.microns.applies, false);
   const flags = Object.fromEntries(body.sources.map(s => [s.id, s.supports_history]));
   assert.equal(flags.hackernews, true); assert.equal(flags.microns, false);
+});
+
+test("GET /api/flow gives each source its stored reason for not collecting", async () => {
+  const { env, sqlite } = makeEnv();
+  const { body } = await api(env, "GET", "/api/flow");
+  assert.equal(body.sources.find(s => s.id === "flippa").inactive_reason, "Terms forbid crawling without written permission");
+  assert.equal(body.sources.find(s => s.id === "hackernews").inactive_reason, "");
+  // A database that has not had migration 0015 yet still answers, with no reasons.
+  sqlite.exec("ALTER TABLE sources DROP COLUMN inactive_reason");
+  const old = await api(env, "GET", "/api/flow");
+  assert.equal(old.status, 200);
+  assert.equal(old.body.sources.find(s => s.id === "flippa").inactive_reason, "");
 });
 
 test("estimated total bar fills collected / total for sources without history", async () => {

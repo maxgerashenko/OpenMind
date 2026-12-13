@@ -310,6 +310,13 @@ Per-user rows in D1 (`migrations/0005_saved_ideas.sql`, idempotent, additive): `
 | `PUT` / `DELETE /api/likes/:idea_id` | Like or un-like as me |
 | `PUT /api/profile` | `{ display_name }` for me (1-30 chars, not an email). Default is the part of the email before the @ |
 
+## Why a source is not collecting
+
+`GET /api/flow` -> `sources[].inactive_reason`: a short stored label (D1 column `sources.inactive_reason`,
+`migrations/0015_source_inactive_reason.sql`), `""` when there is none. The site shows it on the Flow chip, the
+source pane and the sources list only while the source is off, or on with a failed last run or nothing collected.
+Edit the column to change a label. The Worker also runs on a database without the column (returns `""`).
+
 ## Backfill progress (per source)
 
 `GET /api/flow` -> `sources[].backfill`: `{ applies, percent, state, covered_back_to, days }`. Only date-searchable
