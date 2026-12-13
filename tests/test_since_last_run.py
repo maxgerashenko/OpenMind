@@ -127,3 +127,21 @@ def test_rate_limit_slows_the_backfill(tmp_path):
     _, c = _run(db, [])
     span = datetime.fromisoformat(c.config_seen["until"]) - datetime.fromisoformat(c.config_seen["since"])
     assert span == timedelta(days=15)
+
+
+def test_rate_limit_on_a_normal_update_is_remembered_per_source(tmp_path):
+    class Limited(_Posts):
+        async def crawl(self, client, query, limit=15, **kwargs):
+            self.note_error("429 Too Many Requests")
+            return []
+
+    db = Database(tmp_path / "t.db")
+    t0 = "2026-01-01T00:00:00+00:00"
+    db.set_setting("last_crawl:hackernews", t0)
+    r = CrawlRequest(query="invoicing", sources=[SourceType.HACKER_NEWS])
+    asyncio.run(run_discovery_pipeline(r, db, Settings(), llm_client=None,
+                                       crawlers={SourceType.HACKER_NEWS: Limited([])}))
+    assert db.get_setting("backfill_slow:hackernews") == "1"
+    assert db.get_setting("last_crawl:hackernews") == t0  # same "since" is retried
+    _, c = _run(db, [])
+    assert c.config_seen is None  # still waiting (6 h)

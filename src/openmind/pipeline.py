@@ -82,6 +82,16 @@ def _backfill_slice(level: int) -> timedelta:
     return timedelta(days=max(1, BACKFILL_SLICE_DAYS // (2 ** level)))
 
 
+def _in_gap(db: Database, sid: str, now: datetime) -> bool:
+    last = db.get_setting(BACKFILL_AT_PREFIX + sid)
+    if not last:
+        return False
+    try:
+        return now - datetime.fromisoformat(last) < _backfill_gap(_slow_level(db, sid))
+    except ValueError:
+        return False
+
+
 def _was_rate_limited(report_row: dict) -> bool:
     err = str(report_row.get("error") or "").lower()
     return any(m in err for m in RATE_LIMIT_MARKERS)
@@ -171,11 +181,12 @@ async def run_discovery_pipeline(
     try:
         since = _since_map(request, db)
         windows = _backfill_windows(request, db, since, started_at)
-        # A backfill source that is still inside its 3 h gap sits this run out.
+        # A source still inside its wait (3 h between backfill slices, or the longer wait after it
+        # rate-limited us) sits this run out. Each source has its own pace.
         waiting = {
             src.value for src in request.sources
-            if src.value in BACKFILL_SOURCES and src.value not in since
-            and src.value not in windows and not request.full_crawl
+            if src.value not in windows and not request.full_crawl
+            and _in_gap(db, src.value, started_at)
         }
         if waiting:
             request = request.model_copy(update={"sources": [x for x in request.sources if x.value not in waiting]})
@@ -219,14 +230,15 @@ async def run_discovery_pipeline(
         # Remember the cutoff for next time, only for sources that did not fail outright.
         for r in source_report:
             sid = r["source_id"]
-            if sid in windows and _was_rate_limited(r):
-                # slow down: longer wait and a smaller slice next time; the slice is retried
+            if _was_rate_limited(r):
+                # slow down this source: longer wait (and a smaller slice if backfilling); the same
+                # slice / the same "since" is retried, so nothing is skipped
                 db.set_setting(BACKFILL_SLOW_PREFIX + sid, str(min(BACKFILL_MAX_SLOW, _slow_level(db, sid) + 1)))
                 db.set_setting(BACKFILL_AT_PREFIX + sid, started_at.isoformat())
                 continue
             if r.get("status") == "failed":
                 continue
-            if sid in windows and _slow_level(db, sid) > 0:
+            if _slow_level(db, sid) > 0:
                 db.set_setting(BACKFILL_SLOW_PREFIX + sid, str(_slow_level(db, sid) - 1))  # recovered a step
             if sid in windows and windows[sid][1] < started_at:
                 # more slices to go: next run continues where this one stopped
