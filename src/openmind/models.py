@@ -200,6 +200,8 @@ class CrawlRequest(BaseModel):
     limit_per_source: int = Field(default=15, ge=1, le=50)
     preset_id: str = "bootstrapped_micro_saas"
     max_ideas: int = Field(default=5, ge=1, le=15)
+    # True = ignore the "since last run" cutoff and crawl everything again.
+    full_crawl: bool = False
 
 
 class DiscoveryRun(BaseModel):

@@ -13,7 +13,7 @@ from openmind.discovery.base import BaseCrawler
 from openmind.flow import classify_post
 from openmind.llm import LLMClient, build_llm_client
 from openmind.models import CrawlRequest, DiscoveryRun, RawSignal, SignalKind, SourceType, is_pain_signal
-from openmind.storage.db import Database
+from openmind.storage.db import Database, idea_key
 
 
 def _drop_already_seen(
@@ -28,6 +28,51 @@ def _drop_already_seen(
     fixed = [
         {**r, "signal_count": r["signal_count"] - skipped.get(r["source_id"], 0),
          "skipped_seen": skipped.get(r["source_id"], 0)}
+        for r in report
+    ]
+    return kept, fixed
+
+
+LAST_CRAWL_PREFIX = "last_crawl:"
+
+
+def _since_map(request: CrawlRequest, db: Database) -> dict[str, datetime]:
+    """When each source was last crawled successfully. Empty (= crawl everything) for a full crawl
+    or a source never crawled before."""
+    if request.full_crawl:
+        return {}
+    out: dict[str, datetime] = {}
+    for src in request.sources:
+        raw = db.get_setting(LAST_CRAWL_PREFIX + src.value)
+        if raw:
+            try:
+                out[src.value] = datetime.fromisoformat(raw)
+            except ValueError:
+                pass
+    return out
+
+
+def _drop_older_than_cutoff(
+    signals: list[RawSignal], report: list[dict], since: dict[str, datetime]
+) -> tuple[list[RawSignal], list[dict]]:
+    """Keep only items published after the source's last crawl. Items with no publish date stay
+    (the already-seen check handles them)."""
+    def old(s: RawSignal) -> bool:
+        cut = since.get(s.source.value)
+        if not cut or not s.published_at:
+            return False
+        pub = s.published_at if s.published_at.tzinfo else s.published_at.replace(tzinfo=timezone.utc)
+        return pub <= cut
+
+    skipped: dict[str, int] = {}
+    for s in signals:
+        if old(s):
+            skipped[s.source.value] = skipped.get(s.source.value, 0) + 1
+    kept = [s for s in signals if not old(s)]
+    fixed = [
+        {**r, "signal_count": r["signal_count"] - skipped.get(r["source_id"], 0),
+         "skipped_old": skipped.get(r["source_id"], 0),
+         "since": since[r["source_id"]].isoformat() if r["source_id"] in since else None}
         for r in report
     ]
     return kept, fixed
@@ -55,7 +100,15 @@ async def run_discovery_pipeline(
     )
     db.save_run(run)
 
+    started_at = datetime.now(timezone.utc)
     try:
+        since = _since_map(request, db)
+        request = request.model_copy(update={
+            "source_config": {
+                **request.source_config,
+                **{k: {**request.source_config.get(k, {}), "since": v.isoformat()} for k, v in since.items()},
+            }
+        })
         signals, source_report = await crawl_sources_with_report(
             request=request,
             user_agent=cfg.user_agent,
@@ -66,6 +119,7 @@ async def run_discovery_pipeline(
             reddit_client_secret=cfg.reddit_client_secret,
             reddit_user_agent=cfg.reddit_user_agent,
         )
+        signals, source_report = _drop_older_than_cutoff(signals, source_report, since)
         # Posts an earlier crawl already stored are not saved again: the nightly crawl would
         # otherwise re-count the same posts and inflate every score built on them.
         signals, source_report = _drop_already_seen(signals, source_report, db.seen_post_keys(run.id))
@@ -81,6 +135,10 @@ async def run_discovery_pipeline(
         # Raw signals are stored; now record how each source did and the inputs each signal
         # carries (pain words, upvotes, $ mentioned, listing revenue, ...).
         db.save_run_sources(run.id, source_report)
+        # Remember the cutoff for next time, only for sources that did not fail outright.
+        for r in source_report:
+            if r.get("status") != "failed":
+                db.set_setting(LAST_CRAWL_PREFIX + r["source_id"], started_at.isoformat())
         db.save_signal_inputs(run.id, signals)
         connections = db.get_hypothesis_connections()
         db.save_run_flow(run.id, provider_label, connections)
@@ -109,6 +167,17 @@ async def run_discovery_pipeline(
             max_ideas=request.max_ideas,
             connections=connections,
         )
+        # An idea about a problem already stored (same title apart from the "#n" counter) is not
+        # added again; the stored one is kept as is.
+        known = db.existing_idea_keys()
+        fresh = []
+        for idea in ideas:
+            k = idea_key(idea.title)
+            if k in known:
+                continue
+            known.add(k)
+            fresh.append(idea)
+        ideas = fresh
         for idea in ideas:
             idea.run_id = run.id
         db.save_ideas(run.id, ideas)

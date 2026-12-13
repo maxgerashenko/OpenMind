@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 import sqlite3
 import logging
@@ -139,6 +140,12 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 """
+
+
+def idea_key(title: str) -> str:
+    """Identity of an idea's underlying problem: the title without the per-run '#n:' counter."""
+    t = re.sub(r"#\d+\s*:", ":", title or "")
+    return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
 
 
 class Database:
@@ -481,14 +488,19 @@ class Database:
         return [self._row_to_run(r) for r in rows]
 
     def seen_post_keys(self, exclude_run_id: str = "") -> set[tuple[str, str]]:
-        """(source, external_id) of every community post saved by an earlier run."""
+        """(source, external_id) of every item (post, listing, review, episode) saved by an earlier run."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT source, external_id FROM signals WHERE run_id != ? "
-                "AND source IN ('hackernews', 'reddit', 'web', 'rss')",
+                "SELECT DISTINCT source, external_id FROM signals WHERE run_id != ?",
                 (exclude_run_id,),
             ).fetchall()
         return {(r["source"], r["external_id"]) for r in rows}
+
+    def existing_idea_keys(self) -> set[str]:
+        """Normalized problem keys of every idea already stored (see idea_key)."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT title FROM ideas").fetchall()
+        return {idea_key(r["title"]) for r in rows}
 
     def save_signals(self, run_id: str, signals: list[RawSignal]) -> int:
         if not signals:

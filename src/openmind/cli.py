@@ -48,6 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     crawl_p.add_argument("--rss-urls", nargs="*", default=None)
     crawl_p.add_argument("--limit", type=int, default=15)
     crawl_p.add_argument("--max-ideas", type=int, default=5)
+    crawl_p.add_argument("--full", action="store_true", help="ignore the since-last-run cutoff")
     crawl_p.add_argument("--preset", default="bootstrapped_micro_saas")
     crawl_p.add_argument("--export-md", type=Path, default=None)
 
@@ -128,6 +129,7 @@ def _run_crawl(args, db: Database, settings, after_raw_saved=None) -> tuple[int,
         limit_per_source=args.limit,
         preset_id=args.preset,
         max_ideas=args.max_ideas,
+        full_crawl=getattr(args, "full", False),
     )
     run = asyncio.run(
         run_discovery_pipeline(req, db=db, settings=settings, after_raw_saved=after_raw_saved)

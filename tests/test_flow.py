@@ -189,8 +189,8 @@ class _Posts(BaseCrawler):
     async def crawl(self, client: httpx.AsyncClient, query: str, limit: int = 15, **kwargs: object):
         p = self.id_prefix
         return [
-            _post(external_id=f"{p}p1", url=f"https://news.ycombinator.com/item?id={p}1"),
-            _post(external_id=f"{p}p2", url=f"https://news.ycombinator.com/item?id={p}2", title="Wish billing was automated"),
+            _post(external_id=f"{p}p1", url=f"https://news.ycombinator.com/item?id={p}1", **({"title": f"{p} Ask HN: billing pain"} if p else {})),
+            _post(external_id=f"{p}p2", url=f"https://news.ycombinator.com/item?id={p}2", title=f"{p} Wish billing was automated"),
         ]
 
 

@@ -1,0 +1,82 @@
+"""Since-last-run cutoff and duplicate-idea protection."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+from openmind.config import Settings
+from openmind.discovery.base import BaseCrawler
+from openmind.discovery.hackernews import HackerNewsCrawler
+from openmind.models import CrawlRequest, RawSignal, SourceType
+from openmind.pipeline import run_discovery_pipeline
+from openmind.storage.db import Database, idea_key
+
+
+class _Posts(BaseCrawler):
+    source_type = SourceType.HACKER_NEWS
+
+    def __init__(self, posts):
+        super().__init__("t")
+        self.posts = posts
+        self.config_seen = None
+
+    async def crawl(self, client, query, limit=15, **kwargs):
+        self.config_seen = kwargs.get("config")
+        return [
+            RawSignal(source=SourceType.HACKER_NEWS, external_id=i, title=f"Ask HN: manual {i} is painful",
+                      body="so frustrated", url=f"https://x.test/{i}", query=query, published_at=pub)
+            for i, pub in self.posts
+        ]
+
+
+def _run(db, posts, **req):
+    crawler = _Posts(posts)
+    r = CrawlRequest(query="invoicing", sources=[SourceType.HACKER_NEWS], **req)
+    run = asyncio.run(run_discovery_pipeline(r, db, Settings(), llm_client=None, crawlers={SourceType.HACKER_NEWS: crawler}))
+    return run, crawler
+
+
+def test_first_run_is_full_then_only_newer(tmp_path):
+    db = Database(tmp_path / "t.db")
+    old = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    first, c1 = _run(db, [("a", old)])
+    assert "since" not in (c1.config_seen or {})
+    assert db.get_setting("last_crawl:hackernews")
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    second, c2 = _run(db, [("a", old), ("b", old), ("c", future)])
+    assert c2.config_seen["since"]
+    assert [s.external_id for s in db.get_signals(second.id)] == ["c"]
+
+
+def test_full_crawl_ignores_cutoff(tmp_path):
+    db = Database(tmp_path / "t.db")
+    old = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    _run(db, [("a", old)])
+    _, c = _run(db, [("b", old)], full_crawl=True)
+    assert "since" not in (c.config_seen or {})
+
+
+def test_idea_key_ignores_counter():
+    assert idea_key("X Copilot #1: Ask HN: foo") == idea_key("X Copilot #4: Ask HN: foo")
+
+
+def test_same_problem_not_stored_as_new_idea(tmp_path):
+    db = Database(tmp_path / "t.db")
+    first, _ = _run(db, [("a", None)])
+    second, _ = _run(db, [("a", None)], full_crawl=True)  # same post again (listing-style repeat)
+    assert first.idea_count >= 1
+    assert second.idea_count == 0
+
+
+def test_hn_sends_cutoff():
+    sent = []
+
+    class C:
+        async def get(self, url, params=None, **kw):
+            sent.append(dict(params))
+            class R:
+                def raise_for_status(self): pass
+                def json(self): return {"hits": []}
+            return R()
+
+    asyncio.run(HackerNewsCrawler("t").crawl(C(), "q", 8, config={"since": "2026-12-01T00:00:00+00:00"}))
+    assert all(p["numericFilters"].startswith("created_at_i>") for p in sent)
