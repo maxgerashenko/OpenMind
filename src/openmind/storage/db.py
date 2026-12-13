@@ -29,7 +29,9 @@ from openmind.sources import (
     SETTINGS_SEED_SQL,
     Source,
 )
-from openmind.niche import CompanyIndex, compute_company_inputs, idea_niche_text
+from openmind.niche import MATCH_VERSION, CompanyIndex, compute_company_inputs, idea_niche_text
+
+YC_VERSION_KEY = "yc_inputs_version"  # which matching rule the stored idea values were computed with
 from openmind.flow import (
     FLOW_EDGE_SEED_SQL,
     FLOW_SCHEMA_SQL,
@@ -417,8 +419,11 @@ class Database:
                 "(SELECT signal_id FROM signal_inputs WHERE input_id = 'yc_companies')",
                 (SourceType.Y_COMBINATOR.value,),
             ).fetchone()["n"]
+            # A changed matching rule makes every stored idea value stale: recompute them all.
+            stale = self.get_setting(YC_VERSION_KEY) != MATCH_VERSION
             todo_ideas = [
                 r["id"] for r in conn.execute(
+                    "SELECT id FROM ideas" if stale else
                     "SELECT id FROM ideas WHERE id NOT IN "
                     "(SELECT idea_id FROM idea_inputs WHERE input_id = 'yc_companies')"
                 ).fetchall()
@@ -457,11 +462,15 @@ class Database:
                 )
                 rows += [(idea.id, idea.run_id, input_id, num, text) for input_id, num, text in found]
                 done["ideas"] += 1
+            if stale:
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM idea_inputs WHERE input_id LIKE 'yc\\_%' ESCAPE '\\'")
             self._insert_many(
                 "INSERT OR REPLACE INTO idea_inputs (idea_id, run_id, input_id, value_num, value_text) "
                 "VALUES (?, ?, ?, ?, ?)",
                 rows,
             )
+        self.set_setting(YC_VERSION_KEY, MATCH_VERSION)
         return done
 
     def save_idea_matches(

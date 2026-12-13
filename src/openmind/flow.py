@@ -55,7 +55,7 @@ class InputDef(BaseModel):
     note: str = ""
 
 
-_YC_NOTE = ("A rough keyword match, not a judgement. Y Combinator leans toward venture-funded B2B companies. "
+_YC_NOTE = ("A rough text match, not a judgement. Y Combinator leans toward venture-funded B2B companies. "
             "No built-in hypothesis reads it; use it in a custom hypothesis.")
 
 INPUTS: list[InputDef] = [
@@ -137,7 +137,7 @@ INPUTS: list[InputDef] = [
         id="yc_companies", label="Funded companies in niche", unit="companies",
         description="How many Y Combinator companies work on the same thing as the idea. "
                     "None means unproven or overlooked; many means validated but crowded.",
-        read_from="Y Combinator company directory, matched to the idea by shared rare words",
+        read_from="Y Combinator company directory, matched to the idea by similar wording",
         note=_YC_NOTE,
     ),
     InputDef(
