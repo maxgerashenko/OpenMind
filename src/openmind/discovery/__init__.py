@@ -76,6 +76,7 @@ async def crawl_sources_with_report(
     reddit_client_secret: str = "",
     reddit_user_agent: str = "",
     request_delay: float = 1.0,
+    request_jitter: float | None = None,
 ) -> tuple[list[RawSignal], list[dict[str, object]]]:
     """Crawl all requested sources; return deduplicated signals plus a per-source outcome.
 
@@ -91,7 +92,7 @@ async def crawl_sources_with_report(
     )
 
     used: list[tuple[SourceType, BaseCrawler]] = []
-    async with PoliteClient(delay=request_delay) as client:
+    async with PoliteClient(delay=request_delay, **({} if request_jitter is None else {"jitter": request_jitter})) as client:
         tasks = []
         for source in request.sources:
             crawler = active_crawlers.get(source)

@@ -187,10 +187,26 @@ const edgeId = (ft, fi, tt, ti) => `${ft}:${fi}>${tt}:${ti}`;
 
 // ---------- GET /api/flow ----------
 
+// Sources whose search can be limited by date. Only these are backfilled (6 months, newest slice
+// first); keep in step with BACKFILL_SOURCES / BACKFILL_DAYS in src/openmind/pipeline.py.
+const BACKFILL_SOURCES = new Set(["hackernews"]);
+const BACKFILL_DAYS = 183;
+
+// How much of the 6 months a source has covered, counted from today backwards. `backfill_to` is the
+// oldest moment covered so far; `last_crawl` set = backfill finished (or never needed).
+export function backfillProgress(id, settings, now = Date.now()) {
+  if (!BACKFILL_SOURCES.has(id)) return { applies: false, percent: null, state: "not_applicable", covered_back_to: null, days: BACKFILL_DAYS };
+  if (settings.get("last_crawl:" + id)) return { applies: true, percent: 100, state: "done", covered_back_to: new Date(now - BACKFILL_DAYS * 864e5).toISOString(), days: BACKFILL_DAYS };
+  const to = settings.get("backfill_to:" + id), t = to ? Date.parse(to) : NaN;
+  if (Number.isNaN(t)) return { applies: true, percent: 0, state: "not_started", covered_back_to: null, days: BACKFILL_DAYS };
+  const pct = Math.max(0, Math.min(99, Math.floor(((now - t) / 864e5 / BACKFILL_DAYS) * 100)));
+  return { applies: true, percent: pct, state: "running", covered_back_to: to, days: BACKFILL_DAYS };
+}
+
 export async function getFlow(db) {
   const loaded = await loadRunsAndIdeas(db);
   const { runs, ideas, customs } = loaded;
-  const [boards, edgeRows, sources, bySource, setting, inputStats, lastSources] = await Promise.all([
+  const [boards, edgeRows, sources, bySource, setting, inputStats, lastSources, backfillRows] = await Promise.all([
     loadBoards(db, customs),
     loadEdges(db),
     all(db, "SELECT id, name, description, url, enabled FROM sources ORDER BY created_at, id"),
@@ -198,7 +214,9 @@ export async function getFlow(db) {
     all(db, "SELECT value FROM settings WHERE key = 'crawl_query'"),
     all(db, "SELECT input_id, source, COUNT(*) AS n, SUM(CASE WHEN value_num > 0 THEN 1 ELSE 0 END) AS positive, AVG(value_num) AS avg FROM signal_inputs GROUP BY input_id, source"),
     all(db, "SELECT rs.* FROM run_sources rs WHERE rs.run_id = (SELECT id FROM runs ORDER BY created_at DESC LIMIT 1)"),
+    all(db, "SELECT key, value FROM settings WHERE key LIKE 'last_crawl:%' OR key LIKE 'backfill_to:%'"),
   ]);
+  const crawlSettings = new Map(backfillRows.map(r => [r.key, r.value]));
   const last = latestRun(runs);
   const latestIdeas = last ? ideas.filter(i => i.run_id === last.id) : [];
   const statBySource = new Map(bySource.map(r => [r.source, r]));
@@ -216,6 +234,7 @@ export async function getFlow(db) {
       provides: flowDef.source_provides[s.id] ?? [],
       signals: statBySource.get(s.id)?.n ?? 0,
       last_crawled_at: statBySource.get(s.id)?.last ?? null,
+      backfill: backfillProgress(s.id, crawlSettings),
       last_run: lr ? { status: lr.status, signal_count: lr.signal_count, error: lr.error } : null,
     };
   });

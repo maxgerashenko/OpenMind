@@ -87,6 +87,7 @@ class _OnePost(BaseCrawler):
 
 
 def _run(db, ids):
+    db.set_setting("last_crawl:hackernews", "2019-01-01T00:00:00+00:00")  # not a first-time backfill
     req = CrawlRequest(query="invoicing", sources=[SourceType.HACKER_NEWS])
     crawler = _OnePost(ids)
     return asyncio.run(

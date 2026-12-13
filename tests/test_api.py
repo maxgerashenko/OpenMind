@@ -12,6 +12,7 @@ from openmind.storage.db import Database
 
 def test_api_criteria_presets_and_runs(tmp_path):
     db = Database(tmp_path / "api.db")
+    db.set_setting("last_crawl:hackernews", "2019-01-01T00:00:00+00:00")  # skip the slow first-time backfill
     settings = Settings(db_path=tmp_path / "api.db", llm_provider="heuristic")
     app = create_app(settings=settings, db=db)
     client = TestClient(app)

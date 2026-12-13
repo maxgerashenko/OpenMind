@@ -30,8 +30,13 @@ class PoliteClient(httpx.AsyncClient):
     for each other. delay=0 turns it off.
     """
 
-    def __init__(self, *args: object, delay: float = 1.0, jitter: float = 2.0, **kwargs: object) -> None:
+    def __init__(
+        self, *args: object, delay: float = 1.0, jitter: float = 2.0,
+        retries: int = 1, retry_wait: float = 5.0, **kwargs: object,
+    ) -> None:
         super().__init__(*args, **kwargs)
+        self._retries = max(0, retries)
+        self._retry_wait = max(0.0, retry_wait)
         self._delay = max(0.0, delay)
         self._jitter = max(0.0, jitter)
         self._next_ok: dict[str, float] = {}
@@ -48,7 +53,19 @@ class PoliteClient(httpx.AsyncClient):
             wait = start - time.monotonic()
             if wait > 0:
                 await asyncio.sleep(wait)
-        return await super().send(request, **kwargs)
+        # One retry with backoff for a dropped connection, a timeout or a 502/503/504. A 429/403
+        # is NOT retried here: the pace logic in the pipeline slows that source down instead.
+        for attempt in range(self._retries + 1):
+            try:
+                resp = await super().send(request, **kwargs)
+            except (httpx.TransportError, httpx.TimeoutException):
+                if attempt >= self._retries:
+                    raise
+            else:
+                if resp.status_code not in (502, 503, 504) or attempt >= self._retries:
+                    return resp
+            await asyncio.sleep(self._retry_wait * (2 ** attempt) + random.uniform(0, 1))
+        raise RuntimeError("unreachable")
 
 
 class BaseCrawler(ABC):

@@ -189,8 +189,8 @@ class _Posts(BaseCrawler):
     async def crawl(self, client: httpx.AsyncClient, query: str, limit: int = 15, **kwargs: object):
         p = self.id_prefix
         return [
-            _post(external_id=f"{p}p1", url=f"https://news.ycombinator.com/item?id={p}1"),
-            _post(external_id=f"{p}p2", url=f"https://news.ycombinator.com/item?id={p}2", title="Wish billing was automated"),
+            _post(external_id=f"{p}p1", url=f"https://news.ycombinator.com/item?id={p}1", **({"title": f"{p} Ask HN: billing pain"} if p else {})),
+            _post(external_id=f"{p}p2", url=f"https://news.ycombinator.com/item?id={p}2", title=f"{p} Wish billing was automated"),
         ]
 
 
@@ -290,6 +290,7 @@ async def test_a_disconnected_input_changes_the_next_run_and_survives_reseeding(
     settings = Settings(db_path=path, llm_provider="heuristic")
     req = CrawlRequest(query="billing", sources=[SourceType.HACKER_NEWS], max_ideas=1)
     db = Database(path)
+    db.set_setting("last_crawl:hackernews", "2019-01-01T00:00:00+00:00")  # not a first-time backfill
     before = await run_discovery_pipeline(req, db=db, settings=settings, crawlers=_crawlers())
     db.set_flow_edge("input", "budget_words", "hypothesis", "willingness_to_pay", False, "me@example.com")
 

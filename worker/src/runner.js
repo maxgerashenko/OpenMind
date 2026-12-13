@@ -53,7 +53,7 @@ export async function ingest(db, body) {
       // REPLACE on runs would delete the row first and cascade away its signals: update in place.
       const verb = table === "runs"
         ? `INSERT INTO runs (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")}) ON CONFLICT(id) DO UPDATE SET ${keys.filter(k => k !== "id").map(k => `${k}=excluded.${k}`).join(",")}`
-        : `INSERT OR REPLACE INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`;
+        : `INSERT ${table === "signals" ? "OR IGNORE" : "OR REPLACE"} INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`;
       stmts.push(db.prepare(verb)
         .bind(...keys.map(k => row[k])));
     }

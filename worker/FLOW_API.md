@@ -308,3 +308,11 @@ Per-user rows in D1 (`migrations/0005_saved_ideas.sql`, idempotent, additive): `
 | `DELETE /api/saved/:idea_id` | Remove my bookmark only |
 | `PUT` / `DELETE /api/likes/:idea_id` | Like or un-like as me |
 | `PUT /api/profile` | `{ display_name }` for me (1-30 chars, not an email). Default is the part of the email before the @ |
+
+## Backfill progress (per source)
+
+`GET /api/flow` -> `sources[].backfill`: `{ applies, percent, state, covered_back_to, days }`. Only date-searchable
+sources (Hacker News) backfill; others return `applies: false`, `state: "not_applicable"`. The crawl goes newest slice
+first, so `percent` is how much of the last 6 months (183 days), counted back from today, is collected;
+`state` is `not_started | running | done`. Read from the `settings` keys `backfill_to:<id>` (oldest moment covered)
+and `last_crawl:<id>` (set = done).

@@ -303,3 +303,10 @@ table.rank.two tr.r3 td.heat{border-radius:4px;font-size:.85rem}
 /* Average marker on the "Where the score comes from" bars. */
 .btw{position:relative;display:block}.btw .bt{display:block}.avgm{position:absolute;top:-.3rem;bottom:-.3rem;width:2px;margin-left:-1px;background:var(--ink);border-radius:1px;pointer-events:none}
 .avgkey{display:flex;align-items:center;gap:.45rem}.avgkey .avgm{position:static;display:inline-block;height:.9rem;margin:0;flex:none}
+
+/* backfill progress: fills from the right (today) toward the left (6 months ago) */
+.bkf{margin-top:.35rem}.bkf.na{font-size:.72rem;color:var(--muted)}
+.bkt{height:6px;border-radius:99px;background:var(--sunk);border:1px solid var(--line);position:relative;overflow:hidden}
+.bkt i{position:absolute;right:0;top:0;bottom:0;background:var(--c-source);border-radius:99px}
+.bkl{display:flex;justify-content:space-between;gap:.5rem;font-size:.72rem;color:var(--muted);margin-top:.2rem}
+.bkf.wide .bkt{height:10px}.bkf.wide .bkl{font-size:.78rem}

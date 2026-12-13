@@ -58,6 +58,7 @@ function seed(sqlite, bare) {
   const run = (sql, ...a) => sqlite.prepare(sql).run(...a);
   const C = presets.criteria;
   run("INSERT INTO settings VALUES ('crawl_query', 'small business pain points')");
+  run("INSERT INTO settings VALUES ('backfill_to:hackernews', ?)", new Date(Date.now() - 40 * 864e5).toISOString()); // sample: backfill 21% done
   const sources = [
     ["hackernews", "Hacker News", "Ask HN and Show HN threads", "https://news.ycombinator.com", 1],
     ["reddit", "Reddit", "Small business and freelance subreddits", "https://www.reddit.com", 1],
