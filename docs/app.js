@@ -631,6 +631,7 @@ function IdeaPane(id, head) {
   // With unsaved board changes the points are recomputed here; otherwise the server's numbers are shown.
   const ev = b.draft ? evaluate(i.scores, b) : { score: i.score, verdict: i.verdict, failed: i.failed, unscored: i.unscored || [], not_assessable: i.not_assessable || [], breakdown: d.breakdown };
   const meta = Object.fromEntries(d.breakdown.map(x => [x.id, x]));
+  const used = d.breakdown.every(x => x.inputs_used == null) ? null : new Set(d.breakdown.flatMap(x => x.inputs_used || []));
   // Average points per hypothesis over the latest run's ideas, on this board's weights (drawn as a line on each bar).
   const all = latestIdeas(), avg = {};
   if (all?.length) for (const o of all) for (const x of evaluate(o.scores, b).breakdown) { const t = avg[x.id] ||= { points: 0, score: 0 }; t.points += x.points / all.length; t.score += (x.score ?? 5) / all.length; }
@@ -659,7 +660,8 @@ function IdeaPane(id, head) {
     sec("Who it is for", i.target_icp), sec("Problem", i.problem), sec("Solution", i.solution), sec("Money", i.monetization), sec("First customers", i.distribution_wedge), sec("MVP scope", i.mvp_scope),
     i.tags?.length ? h("div", {}, i.tags.map(t => h("span", { class: "tag" }, t))) : null,
     h("h3", {}, "Evidence"),
-    d.evidence.length ? h("ul", { class: "ev" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}`), PostInputs(e))))
+    d.evidence.length ? h("p", { class: "sub" }, "Per post: the input values it carries. Dimmed ones are not used by any hypothesis score.") : null,
+    d.evidence.length ? h("ul", { class: "ev" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}`), PostInputs(e, used))))
       : i.source_urls?.length ? h("ul", { class: "ev" }, i.source_urls.map(u => h("li", {}, ext(u)))) : h("p", { class: "sub" }, "No linked posts."),
     h("h3", {}, "Real apps linked to this idea"),
     d.linked_apps?.length ? h("ul", { class: "ev" }, d.linked_apps.map(a => h("li", {}, ext(a.url, a.name),
@@ -671,10 +673,10 @@ function IdeaPane(id, head) {
 }
 
 // What one linked post contributed: its own value for each input (pain words, upvotes, comments...).
-function PostInputs(e) {
+function PostInputs(e, used) {
   const rows = Object.entries(e.inputs || {}).filter(([k]) => input(k));
   if (!rows.length) return null;
-  return h("div", { class: "pin" }, rows.map(([k, v]) => h("span", { class: "tag", title: v.detail || "" }, `${input(k).label}: ${fx(v.value, 0)}${v.detail && k !== "threads" ? " (" + v.detail + ")" : ""}`)));
+  return h("div", { class: "pin" }, rows.map(([k, v]) => h("span", { class: "tag" + (used && !used.has(k) ? " off" : ""), title: (used && !used.has(k) ? "Not used by any hypothesis score on this board. " : "") + (v.detail || "") }, `${input(k).label}: ${fx(v.value, 0)}${v.detail && k !== "threads" ? " (" + v.detail + ")" : ""}`)));
 }
 
 function AddForm() {
