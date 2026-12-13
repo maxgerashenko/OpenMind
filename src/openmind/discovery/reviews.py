@@ -13,7 +13,9 @@ rating percent / num_ratings) are saved too, and feed the `reviews` input (see f
 
 Volume: `max_reviews` (default 300) replaces the small per-run `limit`; `reviews_per_app` caps one
 app so a single popular app cannot fill the run. Requests are spaced by the PoliteClient (random
-delay per host); a failing app or page is skipped and reported, never retried in a loop.
+delay per host; Apple's host waits at least 3.5 s per call, under its ~20 calls a minute limit); a
+failing app or page is skipped and reported, never retried in a loop. If Apple answers 429 or 403
+the Apple crawl stops for this run and keeps what it has.
 
 Config (per-source row in the `sources` table, `config_json`):
   apple:     {"search_terms": [...], "app_ids": [...], "country": "us", "max_stars": 3,
@@ -67,6 +69,11 @@ def _caps(config: dict, limit: int) -> tuple[int, int, int]:
     return total, _int(config.get("reviews_per_app"), 25), min(_int(config.get("review_pages"), 3), 10)
 
 
+def _refused(exc: Exception) -> bool:
+    """True when the site told us to stop (rate limit or block): the source ends its run there."""
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (429, 403)
+
+
 def _label(node: object) -> str:
     """Apple's feed wraps every value as {"label": "..."}."""
     if isinstance(node, dict):
@@ -96,7 +103,10 @@ class AppleReviewsCrawler(BaseCrawler):
         total_cap, per_app_cap, pages = _caps(config, limit)
 
         apps: dict[str, dict] = {}
+        refused = False
         for term in _terms(config, query):
+            if refused:
+                break
             try:
                 resp = await client.get(
                     APPLE_SEARCH_URL,
@@ -111,8 +121,9 @@ class AppleReviewsCrawler(BaseCrawler):
             except Exception as exc:
                 logger.warning("Apple app search failed for %r: %s", term, exc)
                 self.note_error(exc)
+                refused = _refused(exc)
         listed = [str(a) for a in config.get("app_ids") or [] if str(a) not in apps]
-        if listed:  # listed ids carry no rating yet: the lookup endpoint gives name, average and count
+        if listed and not refused:  # listed ids carry no rating yet: the lookup endpoint gives name, average and count
             found: dict[str, dict] = {}
             try:
                 resp = await client.get(
@@ -132,7 +143,7 @@ class AppleReviewsCrawler(BaseCrawler):
         signals: list[RawSignal] = []
         seen: set[str] = set()
         for app_id, app in apps.items():
-            if len(signals) >= total_cap:
+            if len(signals) >= total_cap or refused:
                 break
             taken = 0
             for page in range(1, pages + 1):
@@ -147,6 +158,7 @@ class AppleReviewsCrawler(BaseCrawler):
                 except Exception as exc:
                     logger.warning("Apple reviews failed for app %s page %d: %s", app_id, page, exc)
                     self.note_error(exc)
+                    refused = _refused(exc)
                     break
                 if isinstance(entries, dict):  # a single entry comes back as an object
                     entries = [entries]
