@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.openmind.backfill</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>__REPO__/scripts/mac/run.sh</string><string>mac-backfill</string></array>
+  <!-- Every hour at :05. The command itself only crawls between 1:00 and 8:00 AM New York (DST-correct), so the Mac's own clock does not matter. -->
+  <key>StartCalendarInterval</key><dict><key>Minute</key><integer>5</integer></dict>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/openmind-backfill.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/openmind-backfill.log</string>
+</dict>
+</plist>

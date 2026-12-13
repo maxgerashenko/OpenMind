@@ -68,6 +68,7 @@ launchctl bootout "gui/$(id -u)/com.openmind.runner" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/com.openmind.runner.plist"
 
 install_job nightly
+install_job backfill
 install_job server
 if command -v cloudflared >/dev/null 2>&1 && security find-generic-password -a "$USER" -s openmind-tunnel-token >/dev/null 2>&1; then
   install_job tunnel

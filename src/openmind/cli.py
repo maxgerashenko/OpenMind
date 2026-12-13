@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser(
         "backfill",
-        help="Crawl the 6-month history of new sources, one slice every 15 min, slowing down if rate-limited",
+        help="Crawl the 6-month history of new sources, one 7-day slice an hour, slowing down if rate-limited",
     )
     crawl_p = sub.add_parser("crawl", help="Crawl sources, save data, and validate ideas")
     crawl_p.add_argument(
@@ -74,6 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run a requested or due crawl once (launchd on a Mac: 1:00 AM New York and at login)",
     )
     mac_p.add_argument("--force", action="store_true", help="Run a crawl now, ignoring the schedule")
+    bf_p = sub.add_parser(
+        "mac-backfill",
+        help="One backfill slice (7 days) if it is 1-8 AM New York (launchd on a Mac, every hour)",
+    )
+    bf_p.add_argument("--force", action="store_true", help="Ignore the 1-8 AM window")
     serve_p = sub.add_parser(
         "mac-serve",
         help="Listen on localhost for the Worker's start-now call (reached through a Cloudflare Tunnel)",
@@ -171,12 +176,15 @@ def _mac_parts(settings):
 
     client = RunnerClient(settings.runner_url, settings.runner_key)
 
-    def crawl(query: str | None) -> str | None:
+    def crawl(query: str | list[str] | None) -> str | None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "run.db"
             local = Database(path)
             seed_local(local, client.config())
-            crawl_args = build_parser().parse_args(["crawl", *([query] if query else [])])
+            if isinstance(query, list):  # backfill: only these sources
+                crawl_args = build_parser().parse_args(["crawl", "--sources", *query])
+            else:
+                crawl_args = build_parser().parse_args(["crawl", *([query] if query else [])])
             state: dict[str, str] = {}
 
             def raw_saved(run_id: str) -> None:
@@ -262,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if args.command in ("mac-run", "mac-serve"):
+    if args.command in ("mac-run", "mac-serve", "mac-backfill"):
         from openmind.macrunner import run_once
 
         if not (settings.runner_url and settings.runner_key):
@@ -271,6 +279,11 @@ def main(argv: list[str] | None = None) -> int:
         client, crawl = _mac_parts(settings)
         if args.command == "mac-run":
             print(run_once(client, crawl, force=args.force))
+            return 0
+        if args.command == "mac-backfill":
+            from openmind.macrunner import run_backfill_slice
+
+            print(run_backfill_slice(client, crawl, force=args.force))
             return 0
         from openmind.macserve import serve
 

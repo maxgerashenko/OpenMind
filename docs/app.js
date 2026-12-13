@@ -467,7 +467,7 @@ function Pane() {
     const lr = x.last_run;
     return h("aside", { class: "pane" }, head("Source", x.name), h("p", { class: "sub" }, x.description),
       h("div", { class: "kvs" }, kv("Status", x.enabled ? "Active" : "Not active"), kv("Signals", num(x.signals)), kv("Last crawl", fmtDate(x.last_crawled_at)), kv("Id", x.id)),
-      h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.backfill && x.backfill.applies ? "Fills from today back to 6 months ago, one slice per run." : x.has_crawler ? "Only Hacker News can be searched by date, so this source collects just what is new." : "No crawler exists for this source yet.")),
+      h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.backfill && x.backfill.applies ? "Fills from today back to 6 months ago, one week at a time, overnight." : x.has_crawler ? "Only Hacker News can be searched by date, so this source collects just what is new." : "No crawler exists for this source yet.")),
       !x.has_crawler ? h("div", { class: "warn" }, "No crawler exists for this source yet, so it collects nothing. A crawler has to be added in code.") : null,
       lr ? (lr.status === "ok" ? h("p", { class: "sub" }, `Last run: ${num(lr.signal_count)} signals.`) : h("div", { class: "warn" }, `Last run: ${RUN_STATUS[lr.status] || lr.status}${lr.error ? " (" + lr.error + ")" : ""}, ${num(lr.signal_count)} signals.`)) : x.has_crawler ? h("p", { class: "sub" }, "Per-source crawl status is recorded from the next crawl.") : null,
       safeUrl(x.url) ? h("p", { class: "sub wrap" }, ext(x.url)) : null,
