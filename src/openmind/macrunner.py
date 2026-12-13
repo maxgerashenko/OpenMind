@@ -85,8 +85,12 @@ def run_once(
     crawl: Callable[[str | None], str | None],
     now: datetime | None = None,
     force: bool = False,
+    sources: list[str] | None = None,
 ) -> str:
     """One poll. `crawl(query)` runs the pipeline and returns the new run id (or raises).
+
+    `sources` runs a one-off crawl of only those sources, now: it ignores the schedule and leaves any
+    pending "crawl requested" flag and the nightly slot alone.
 
     Returns a short human line for the launchd log.
     """
@@ -95,13 +99,13 @@ def run_once(
     if state.get("state") == "running":
         started = state.get("updated_at") or ""
         fresh = started and now - datetime.fromisoformat(started.replace("Z", "+00:00")) < timedelta(hours=3)
-        if fresh and not force:
+        if fresh and not (force or sources):
             return "Another crawl is marked running by the Worker; skipping."
-    job = Job("requested", None, None) if force else find_job(db, now)
+    job = Job("requested", None, None) if (force or sources) else find_job(db, now)
     if job is None:
         return "Nothing to do."
     # Claim the job before crawling: clear the request, remember the slot, mark running.
-    if job.trigger == "requested":
+    if job.trigger == "requested" and not sources:
         db.set_setting(REQUEST_KEY, "")
     if job.slot:
         db.set_setting(NIGHTLY_KEY, _iso(job.slot))
@@ -110,7 +114,7 @@ def run_once(
         "updated_at": _iso(now), "run_id": None, "error": "",
     }))
     try:
-        run_id = crawl(job.query)
+        run_id = crawl(list(sources) if sources else job.query)
     except Exception as exc:  # the pipeline already saved the run as failed
         _set_state(db, _now(), state="failed", error=str(exc)[:300])
         return f"Crawl ({job.trigger}) failed: {str(exc)[:200]}"

@@ -136,3 +136,13 @@ def test_claude_code_client_reports_cli_errors(tmp_path):
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     with pytest.raises(RuntimeError, match="Not logged in"):
         asyncio.run(ClaudeCodeLLMClient(binary=str(fake)).complete_json("s", "u"))
+
+
+def test_sources_run_only_those_sources_and_keep_the_pending_request(db):
+    now = utc(2026, 12, 10, 16, 0)
+    db.set_setting(NIGHTLY_KEY, "2026-12-10T06:00:00Z")
+    db.set_setting(REQUEST_KEY, json.dumps({"requested_by": "site"}))
+    calls = []
+    out = run_once(db, lambda q: calls.append(q) or "run-1", now, sources=["trustmrr"])
+    assert calls == [["trustmrr"]] and "finished" in out
+    assert db.get_setting(REQUEST_KEY)  # the site's pending request is untouched

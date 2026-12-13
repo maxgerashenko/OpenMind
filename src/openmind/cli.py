@@ -74,6 +74,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run a requested or due crawl once (launchd on a Mac: 1:00 AM New York and at login)",
     )
     mac_p.add_argument("--force", action="store_true", help="Run a crawl now, ignoring the schedule")
+    mac_p.add_argument(
+        "--sources", nargs="+", metavar="SOURCE",
+        help="Run a one-off crawl of only these sources now (e.g. --sources trustmrr); ignores the schedule",
+    )
     bf_p = sub.add_parser(
         "mac-backfill",
         help="One backfill slice (7 days) if it is 1-8 AM New York (launchd on a Mac, every hour)",
@@ -283,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         client, crawl = _mac_parts(settings)
         if args.command == "mac-run":
-            print(run_once(client, crawl, force=args.force))
+            print(run_once(client, crawl, force=args.force, sources=args.sources))
             return 0
         if args.command == "mac-backfill":
             from openmind.macrunner import run_backfill_slice
