@@ -648,6 +648,7 @@ function IdeaPane(id, head) {
   // With unsaved board changes the points are recomputed here; otherwise the server's numbers are shown.
   const ev = b.draft ? evaluate(i.scores, b) : { score: i.score, verdict: i.verdict, failed: i.failed, unscored: i.unscored || [], not_assessable: i.not_assessable || [], breakdown: d.breakdown };
   const meta = Object.fromEntries(d.breakdown.map(x => [x.id, x]));
+  const used = d.breakdown.every(x => x.inputs_used == null) ? null : new Set(d.breakdown.flatMap(x => x.inputs_used || []));
   // Average points per hypothesis over the latest run's ideas, on this board's weights (drawn as a line on each bar).
   const all = latestIdeas(), avg = {};
   if (all?.length) for (const o of all) for (const x of evaluate(o.scores, b).breakdown) { const t = avg[x.id] ||= { points: 0, score: 0 }; t.points += x.points / all.length; t.score += (x.score ?? 5) / all.length; }
@@ -675,8 +676,9 @@ function IdeaPane(id, head) {
       : h("p", { class: "note" }, "Not recorded for this run. Input values are saved from the next crawl on."),
     sec("Who it is for", i.target_icp), sec("Problem", i.problem), sec("Solution", i.solution), sec("Money", i.monetization), sec("First customers", i.distribution_wedge), sec("MVP scope", i.mvp_scope),
     i.tags?.length ? h("div", {}, i.tags.map(t => h("span", { class: "tag" }, t))) : null,
-    h("h3", {}, "Evidence"),
-    d.evidence.length ? h("ul", { class: "ev" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}`))))
+    h("h3", {}, (n => `Signals (${n} ${n === 1 ? "post" : "posts"} behind this idea)`)(d.evidence.length || i.source_urls?.length || 0)),
+    d.evidence.length ? h("p", { class: "sub" }, "Each signal is one crawled post. Its chips are the input values it carries; dimmed ones are not used by any hypothesis score.") : null,
+    d.evidence.length ? h("ul", { class: "ev sigs" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}${e.published_at ? " · posted " + fmtDate(e.published_at) : ""}`), PostInputs(e, used))))
       : i.source_urls?.length ? h("ul", { class: "ev" }, i.source_urls.map(u => h("li", {}, ext(u)))) : h("p", { class: "sub" }, "No linked posts."),
     h("h3", {}, "Real apps linked to this idea"),
     d.linked_apps?.length ? h("ul", { class: "ev" }, d.linked_apps.map(a => h("li", {}, ext(a.url, a.name),
@@ -685,6 +687,13 @@ function IdeaPane(id, head) {
       : h("p", { class: "sub" }, d.linked_apps_checked ? "No real app found for this idea" + (d.listings_considered ? ` (${d.listings_considered} for-sale listings compared).` : ". No for-sale listings were crawled in its run.") : "Not checked yet. Links are made at the next crawl."),
     h("h3", {}, "On every board"),
     h("ul", { class: "livel" }, d.on_boards.map(o => h("li", {}, h("span", {}, o.name), h("span", { class: "vi " + o.verdict, title: VERD[o.verdict] }, ICON[o.verdict]), h("b", {}, fx(o.score))))));
+}
+
+// What one linked post contributed: its own value for each input (pain words, upvotes, comments...).
+function PostInputs(e, used) {
+  const rows = Object.entries(e.inputs || {}).filter(([k]) => input(k));
+  if (!rows.length) return null;
+  return h("div", { class: "pin" }, rows.map(([k, v]) => h("span", { class: "tag" + (used && !used.has(k) ? " off" : ""), title: (used && !used.has(k) ? "Not used by any hypothesis score on this board. " : "") + (v.detail || "") }, `${input(k).label}: ${fx(v.value, 0)}${v.detail && k !== "threads" ? " (" + v.detail + ")" : ""}`)));
 }
 
 function AddForm() {
