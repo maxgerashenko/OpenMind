@@ -215,6 +215,7 @@ export function backfillProgress(id, settings, now = Date.now()) {
 export const ESTIMATED_TOTALS = {
   reddit: 3000, podcast: 160, applereviews: 4000, wordpressreviews: 4000,
   empireflippers: 200, businessesforsale: 83, microns: 14, buymicrostartups: 10, appacquire: 185,
+  ycombinator: 6416, buildinpublic: 916, // counted 2026-12-13 (yc-oss file; 38 pages of 24 plus 4)
   trustmrr: 3000, // for-sale startups only; same figure as DEFAULT_TOTAL in discovery/trustmrr.py (the crawler reads only on-sale ones)
 };
 

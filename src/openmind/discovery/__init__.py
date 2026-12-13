@@ -6,6 +6,7 @@ from collections.abc import Iterable
 import httpx
 
 from openmind.discovery.base import BaseCrawler, PoliteClient
+from openmind.discovery.directories import BuildInPublicCrawler, YCombinatorCrawler
 from openmind.discovery.hackernews import HackerNewsCrawler
 from openmind.discovery.marketplaces import (
     AppAcquireCrawler,
@@ -49,6 +50,8 @@ def build_crawlers(
         SourceType.MICRONS: MicronsCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.BUY_MICRO_STARTUPS: BuyMicroStartupsCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.APP_ACQUIRE: AppAcquireCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.Y_COMBINATOR: YCombinatorCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.BUILD_IN_PUBLIC: BuildInPublicCrawler(user_agent=user_agent, timeout=timeout),
     }
 
 

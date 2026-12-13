@@ -51,6 +51,20 @@ TRUSTMRR_DESCRIPTION = (
 TRUSTMRR_EXCLUDED = ["crypto-web3", "content-creation", "fintech", "iot-hardware", "no-code"]
 TRUSTMRR_CONFIG = json.dumps({"pages_per_run": 10, "on_sale_only": True, "exclude_categories": TRUSTMRR_EXCLUDED})
 
+YC_DESCRIPTION = (
+    "Y Combinator's public company directory (about 6,400 launched companies: one-liner, industry, "
+    "batch, status, team size), read as one ready-made JSON file from the unofficial yc-oss mirror on "
+    "GitHub, refreshed daily. ycombinator.com itself is never requested. Companies show what founders "
+    "are building; they are not user pain posts: stored as raw signals, excluded from pain-point extraction."
+)
+BUILDINPUBLIC_DESCRIPTION = (
+    "Maker projects from the #buildinpublic community (name, pitch, website, maker). Small and polite: "
+    "3 pages a night (the newest page plus two older ones), so the whole list of about 900 fills in over "
+    "about three weeks. Makers presenting their own product, not user pain posts: stored as raw signals, "
+    "excluded from pain-point extraction."
+)
+BUILDINPUBLIC_CONFIG = json.dumps({"pages_per_run": 3})
+
 # Marketplace and founder-content sources added after probing each site's robots.txt and page
 # (2026-12-10). Enabled = a crawler exists and was verified against the live page.
 MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
@@ -84,12 +98,10 @@ MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
     ("trustmrr", "TrustMRR", TRUSTMRR_DESCRIPTION, "https://trustmrr.com/", 1, TRUSTMRR_CONFIG, _MKT_AT),
     ("starterstory", "Starter Story", "Founder case studies and ideas. Disabled: content sits behind a login wall.",
      "https://www.starterstory.com/home", 0, "{}", _MKT_AT),
-    ("ycombinator", "YC company directory",
-     "Disabled: directory is JavaScript-rendered and robots.txt disallows /companies?* query URLs.",
-     "https://www.ycombinator.com/companies", 0, "{}", _MKT_AT),
-    ("buildinpublic", "Build in Public (projects)",
-     "Public maker project list; robots.txt allows it. Disabled: no parser written yet (launch list, not sales listings).",
-     "https://buildinpublic.com/projects", 0, "{}", _MKT_AT),
+    ("ycombinator", "YC company directory", YC_DESCRIPTION,
+     "https://github.com/yc-oss/api", 1, "{}", _MKT_AT),
+    ("buildinpublic", "Build in Public (projects)", BUILDINPUBLIC_DESCRIPTION,
+     "https://buildinpublic.com/projects", 1, BUILDINPUBLIC_CONFIG, _MKT_AT),
 ]
 SEED_ROWS += MARKETPLACE_SEED_ROWS
 

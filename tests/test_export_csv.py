@@ -55,6 +55,7 @@ def test_sources_table_seeded_and_exported(tmp_path):
     assert {s.id for s in db.list_sources(enabled_only=True)} == {
         "hackernews", "reddit", "empireflippers", "businessesforsale", "microns",
         "buymicrostartups", "trustmrr", "appacquire", "podcast", "applereviews", "wordpressreviews",
+        "ycombinator", "buildinpublic",
     }
     _seed(db, "r1", "my query")  # latest run's query no longer drives the payload
     db.save_signals("r1", [RawSignal(source=SourceType.HACKER_NEWS, external_id="1", title="t", url="https://x")])

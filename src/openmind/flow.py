@@ -151,6 +151,9 @@ SOURCE_PROVIDES: dict[str, list[str]] = {
     "buymicrostartups": ["revenue", "capital"],
     "appacquire": ["revenue", "capital"],
     "trustmrr": ["revenue", "capital"],
+    # Directories (what founders are building): stored raw; no input reads them yet.
+    "ycombinator": [],
+    "buildinpublic": [],
 }
 
 # Heuristic formula of each hypothesis and the inputs it has a term for. `default` says whether
