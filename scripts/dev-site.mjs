@@ -113,7 +113,9 @@ function seed(sqlite, bare) {
     });
     if (!bare) {
       for (const [sid, st, cnt, err] of [["hackernews", "ok", 2, ""], ["reddit", i === days.length - 1 ? "failed" : "ok", i === days.length - 1 ? 0 : 2, i === days.length - 1 ? "HTTP 403" : ""], ["web", "ok", 2, ""], ["microns", "ok", 1, ""], ["empireflippers", "partial", 1, "1 page timed out"]])
-        run("INSERT INTO run_sources VALUES (?, ?, ?, ?, ?)", runId, sid, st, cnt, err);
+        // made-up health numbers: returned / with dates / with engagement
+        run("INSERT INTO run_sources VALUES (?, ?, ?, ?, ?, ?, ?, ?)", runId, sid, st, cnt, err,
+          ...(sid === "hackernews" ? [40, 40, 38] : sid === "reddit" ? [0, 0, 0] : sid === "web" ? [25, 6, 0] : sid === "microns" ? [12, 12, 0] : [9, 9, 9]));
       run("INSERT INTO run_flow VALUES (?, 'heuristic', ?)", runId, JSON.stringify({ pain_urgency: ["pain_words", "upvotes", "comments"], market_demand: ["upvotes", "comments"], willingness_to_pay: ["budget_words"], distribution_access: ["community"], time_to_revenue: ["budget_words"], retention_potential: ["pain_words"], competition_moat: ["pain_words"], build_feasibility: [] }));
     }
   }

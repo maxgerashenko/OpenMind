@@ -214,6 +214,13 @@ class Database:
                 conn.execute(SEED_SQL, row)
             # One batch (one round trip on D1); OR IGNORE keeps connections edited in the app.
             conn.executemany(FLOW_EDGE_SEED_SQL, flow_edge_seed_rows())
+            # run_sources gained health columns after it first shipped (migration 0008).
+            for col in ("returned", "dated", "engaged"):
+                try:
+                    conn.execute(f"ALTER TABLE run_sources ADD COLUMN {col} INTEGER")
+                except Exception as e:  # column already there
+                    if "duplicate column" not in str(e).lower():
+                        raise
 
     def list_sources(self, enabled_only: bool = False) -> list[Source]:
         sql = "SELECT * FROM sources"
@@ -335,9 +342,11 @@ class Database:
 
     def save_run_sources(self, run_id: str, report: list[dict[str, Any]]) -> None:
         self._insert_many(
-            "INSERT OR REPLACE INTO run_sources (run_id, source_id, status, signal_count, error) "
-            "VALUES (?, ?, ?, ?, ?)",
-            [(run_id, r["source_id"], r["status"], r["signal_count"], r["error"]) for r in report],
+            "INSERT OR REPLACE INTO run_sources "
+            "(run_id, source_id, status, signal_count, error, returned, dated, engaged) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [(run_id, r["source_id"], r["status"], r["signal_count"], r["error"],
+              r.get("returned"), r.get("dated"), r.get("engaged")) for r in report],
         )
 
     def get_run_sources(self, run_id: str) -> list[dict[str, Any]]:
