@@ -149,6 +149,7 @@ SOURCE_PROVIDES: dict[str, list[str]] = {
     "businessesforsale": [],  # the page exposes titles only (profit sometimes, never revenue/price)
     "microns": ["revenue", "capital"],
     "buymicrostartups": ["revenue", "capital"],
+    "trustmrr": ["revenue", "capital"],
 }
 
 # Heuristic formula of each hypothesis and the inputs it has a term for. `default` says whether

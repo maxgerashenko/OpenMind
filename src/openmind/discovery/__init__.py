@@ -13,6 +13,7 @@ from openmind.discovery.marketplaces import (
     EmpireFlippersCrawler,
     MicronsCrawler,
 )
+from openmind.discovery.trustmrr import TrustMRRCrawler
 from openmind.discovery.reddit import RedditCrawler
 from openmind.discovery.reviews import AppleReviewsCrawler, WordPressReviewsCrawler
 from openmind.discovery.web import PodcastCrawler, RSSFeedCrawler, WebSearchCrawler
@@ -25,6 +26,7 @@ def build_crawlers(
     reddit_client_id: str = "",
     reddit_client_secret: str = "",
     reddit_user_agent: str = "",
+    trustmrr_api_key: str = "",
 ) -> dict[SourceType, BaseCrawler]:
     """Instantiate default crawler implementations keyed by SourceType."""
     return {
@@ -42,6 +44,7 @@ def build_crawlers(
         SourceType.WORDPRESS_REVIEWS: WordPressReviewsCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.EMPIRE_FLIPPERS: EmpireFlippersCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.BUSINESSES_FOR_SALE: BusinessesForSaleCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.TRUSTMRR: TrustMRRCrawler(user_agent=user_agent, timeout=timeout, api_key=trustmrr_api_key),
         SourceType.MICRONS: MicronsCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.BUY_MICRO_STARTUPS: BuyMicroStartupsCrawler(user_agent=user_agent, timeout=timeout),
     }
@@ -75,6 +78,7 @@ async def crawl_sources_with_report(
     reddit_client_id: str = "",
     reddit_client_secret: str = "",
     reddit_user_agent: str = "",
+    trustmrr_api_key: str = "",
     request_delay: float = 1.0,
     request_jitter: float | None = None,
 ) -> tuple[list[RawSignal], list[dict[str, object]]]:
@@ -89,6 +93,7 @@ async def crawl_sources_with_report(
         reddit_client_id=reddit_client_id,
         reddit_client_secret=reddit_client_secret,
         reddit_user_agent=reddit_user_agent,
+        trustmrr_api_key=trustmrr_api_key,
     )
 
     used: list[tuple[SourceType, BaseCrawler]] = []
