@@ -659,7 +659,7 @@ function IdeaPane(id, head) {
     sec("Who it is for", i.target_icp), sec("Problem", i.problem), sec("Solution", i.solution), sec("Money", i.monetization), sec("First customers", i.distribution_wedge), sec("MVP scope", i.mvp_scope),
     i.tags?.length ? h("div", {}, i.tags.map(t => h("span", { class: "tag" }, t))) : null,
     h("h3", {}, "Evidence"),
-    d.evidence.length ? h("ul", { class: "ev" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}`))))
+    d.evidence.length ? h("ul", { class: "ev" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}`), PostInputs(e))))
       : i.source_urls?.length ? h("ul", { class: "ev" }, i.source_urls.map(u => h("li", {}, ext(u)))) : h("p", { class: "sub" }, "No linked posts."),
     h("h3", {}, "Real apps linked to this idea"),
     d.linked_apps?.length ? h("ul", { class: "ev" }, d.linked_apps.map(a => h("li", {}, ext(a.url, a.name),
@@ -668,6 +668,13 @@ function IdeaPane(id, head) {
       : h("p", { class: "sub" }, d.linked_apps_checked ? "No real app found for this idea" + (d.listings_considered ? ` (${d.listings_considered} for-sale listings compared).` : ". No for-sale listings were crawled in its run.") : "Not checked yet. Links are made at the next crawl."),
     h("h3", {}, "On every board"),
     h("ul", { class: "livel" }, d.on_boards.map(o => h("li", {}, h("span", {}, o.name), h("span", { class: "vi " + o.verdict, title: VERD[o.verdict] }, ICON[o.verdict]), h("b", {}, fx(o.score))))));
+}
+
+// What one linked post contributed: its own value for each input (pain words, upvotes, comments...).
+function PostInputs(e) {
+  const rows = Object.entries(e.inputs || {}).filter(([k]) => input(k));
+  if (!rows.length) return null;
+  return h("div", { class: "pin" }, rows.map(([k, v]) => h("span", { class: "tag", title: v.detail || "" }, `${input(k).label}: ${fx(v.value, 0)}${v.detail && k !== "threads" ? " (" + v.detail + ")" : ""}`)));
 }
 
 function AddForm() {

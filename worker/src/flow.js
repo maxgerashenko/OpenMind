@@ -357,10 +357,20 @@ export async function getIdea(db, ideaId, params) {
     all(db, "SELECT * FROM idea_matches WHERE idea_id = ? ORDER BY confidence DESC, app_name", ideaId),
     all(db, "SELECT listings_considered, checked_at FROM idea_match_checks WHERE idea_id = ?", ideaId),
   ]);
-  const signalIds = parse(pp[0]?.signal_ids_json, []).slice(0, 20);
-  const evidence = signalIds.length
-    ? await all(db, `SELECT id, source, title, url, community, engagement_score, comment_count FROM signals WHERE id IN (${signalIds.map(() => "?").join(",")})`, ...signalIds)
-    : [];
+  const signalIds = parse(pp[0]?.signal_ids_json, []).slice(0, 50);
+  const marks = signalIds.map(() => "?").join(",");
+  const [evidence, evidenceInputs] = signalIds.length
+    ? await Promise.all([
+      all(db, `SELECT id, source, title, url, community, engagement_score, comment_count, published_at FROM signals WHERE id IN (${marks})`, ...signalIds),
+      all(db, `SELECT signal_id, input_id, value_num, value_text FROM signal_inputs WHERE signal_id IN (${marks})`, ...signalIds),
+    ])
+    : [[], []];
+  // The values each linked post carries, so the idea totals above can be traced to single posts.
+  const perPost = new Map();
+  for (const v of evidenceInputs) {
+    if (!perPost.has(v.signal_id)) perPost.set(v.signal_id, {});
+    perPost.get(v.signal_id)[v.input_id] = { value: v.value_num, detail: v.value_text };
+  }
   const ev = evaluateBoard(idea.scores, board);
   const rationale = Object.fromEntries(idea._criterion_scores.map(s => [s.criterion_id, s]));
   const connections = parse(flow[0]?.connections_json, null);
@@ -379,7 +389,7 @@ export async function getIdea(db, ideaId, params) {
     scoring_mode: flow[0]?.scoring_mode ?? run?.llm_provider ?? null,
     inputs: inputRows.map(r => ({ id: r.input_id, label: INPUT[r.input_id]?.label ?? r.input_id, unit: INPUT[r.input_id]?.unit ?? "", value: r.value_num, detail: r.value_text })),
     inputs_recorded: inputRows.length > 0,
-    evidence: evidence.map(s => ({ signal_id: s.id, source: s.source, title: s.title, url: s.url, community: s.community, upvotes: s.engagement_score, comments: s.comment_count })),
+    evidence: evidence.map(s => ({ signal_id: s.id, source: s.source, title: s.title, url: s.url, community: s.community, upvotes: s.engagement_score, comments: s.comment_count, published_at: s.published_at, inputs: perPost.get(s.id) ?? {} })),
     // Real apps this idea relates to. Each carries how it was matched and how sure that is.
     linked_apps: matchRows.map(m => ({
       kind: m.kind, name: m.app_name, url: m.app_url, source: m.source, method: m.method,

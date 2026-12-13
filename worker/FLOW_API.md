@@ -175,7 +175,8 @@ Board defaults to the one the idea's run used.
   "scoring_mode": "heuristic",
   "inputs": [{ "id": "pain_words", "label": "Pain words", "unit": "distinct keywords", "value": 3, "detail": "frustrated, manual, hours" }],
   "inputs_recorded": true,
-  "evidence": [{ "signal_id": "sig_x", "source": "hackernews", "title": "...", "url": "...", "community": "ask_hn", "upvotes": 110, "comments": 34 }],
+  "evidence": [{ "signal_id": "sig_x", "source": "hackernews", "title": "...", "url": "...", "community": "ask_hn", "upvotes": 110, "comments": 34, "published_at": "2026-12-01T10:00:00+00:00",
+                "inputs": { "pain_words": { "value": 3, "detail": "frustrated, manual, hours" }, "upvotes": { "value": 110, "detail": "" } } }],  // up to 50 linked posts; inputs = that post's own values from signal_inputs ({} if not recorded)
   "on_boards": [{ "id": "balanced_default", "name": "Balanced Analytical Default", "score": 71.3, "verdict": "selected" }]
 }
 ```

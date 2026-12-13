@@ -225,6 +225,8 @@ test("GET /api/ideas/:id explains one idea", async () => {
   assert.deepEqual([pain.rationale, pain.inputs_used, pain.formula.startsWith("max(")], ["why pain_urgency", ["pain_words", "upvotes"], true]);
   assert.deepEqual(body.inputs, [{ id: "pain_words", label: "Pain words", unit: "distinct keywords", value: 2, detail: "frustrated, invoice" }]);
   assert.deepEqual(body.evidence.map(e => [e.signal_id, e.upvotes]), [["sig_a", 120]]);
+  assert.deepEqual(body.evidence[0].inputs.pain_words, { value: 2, detail: "frustrated, invoice" });
+  assert.deepEqual(Object.keys(body.evidence[0].inputs).sort(), ["money_mentioned", "pain_words", "upvotes"]);
   assert.equal(body.on_boards.length, 5);
   assert.deepEqual([body.linked_apps, body.linked_apps_checked], [[], false]);
   assert.equal((await api(env, "GET", "/api/ideas/missing")).status, 404);

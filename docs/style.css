@@ -313,3 +313,4 @@ table.rank.two tr.r3 td.heat{border-radius:4px;font-size:.85rem}
 .bkf.na .bkt i{background:var(--muted);opacity:.45}.bkf.na.nocrawl .bkt i{display:none}
 /* Tidy layout sits first in the sticky header, top-left, and stays put while the canvas scrolls */
 .consts .tidy{flex:none;margin-right:.5rem}
+.ev .pin{margin:.15rem 0 .4rem;display:flex;flex-wrap:wrap;gap:.25rem;word-break:normal}
