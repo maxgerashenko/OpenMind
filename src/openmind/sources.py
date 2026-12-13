@@ -42,6 +42,14 @@ _JS = " Disabled: listings are rendered client-side with JavaScript; this crawle
 _BLOCKED = (" Disabled: the site serves a bot challenge / 403 to automated clients; "
             "OpenMind does not bypass anti-bot protection.")
 
+TRUSTMRR_DESCRIPTION = (
+    "Verified-revenue startup directory (about 14,000 startups), read through TrustMRR's official API "
+    "with an API key, under its acceptable-use policy: internal research only, never re-published, "
+    "a slice of 600 startups per night at under 10 requests a minute."
+    + _LISTING
+)
+TRUSTMRR_CONFIG = json.dumps({"pages_per_run": 60, "on_sale_only": False})
+
 # Marketplace and founder-content sources added after probing each site's robots.txt and page
 # (2026-12-10). Enabled = a crawler exists and was verified against the live page.
 MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
@@ -70,8 +78,7 @@ MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
      "https://www.bizbuysell.com/software-and-app-companies-for-sale/", 0, "{}", _MKT_AT),
     ("appacquire", "AppAcquire", "App marketplace." + _BLOCKED,
      "https://appacquire.com/", 0, "{}", _MKT_AT),
-    ("trustmrr", "TrustMRR", "Verified-revenue startup directory." + _BLOCKED,
-     "https://trustmrr.com/", 0, "{}", _MKT_AT),
+    ("trustmrr", "TrustMRR", TRUSTMRR_DESCRIPTION, "https://trustmrr.com/", 1, TRUSTMRR_CONFIG, _MKT_AT),
     ("starterstory", "Starter Story", "Founder case studies and ideas. Disabled: content sits behind a login wall.",
      "https://www.starterstory.com/home", 0, "{}", _MKT_AT),
     ("ycombinator", "YC company directory",

@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -50,6 +51,12 @@ class Settings(BaseSettings):
     # Reddit official API (app of type "script", read-only). Both empty = Reddit not connected.
     reddit_client_id: str = ""
     reddit_client_secret: str = ""
+    # TrustMRR official API key (starts with tmrr_). Empty = TrustMRR not connected.
+    # Max named his variable TRUST_MMR_API_KEY, so that name is accepted too.
+    trustmrr_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("OPENMIND_TRUSTMRR_API_KEY", "TRUSTMRR_API_KEY", "TRUST_MMR_API_KEY"),
+    )
     # Reddit asks for "<platform>:<app id>:<version> (by /u/<username>)".
     reddit_username: str = ""
 

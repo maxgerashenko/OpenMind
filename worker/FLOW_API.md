@@ -49,8 +49,8 @@ board change shows everywhere at once and nothing can go stale.
 | `comments` | Comments | collected | hackernews, reddit |
 | `community` | Community | collected | hackernews, reddit, web, rss |
 | `money_mentioned` | $ mentioned | collected; its two formula terms are off by default | hackernews, reddit, web, rss, podcast |
-| `revenue` | Revenue (USD/month) | collected, market context only | empireflippers, microns, buymicrostartups |
-| `capital` | Capital (asking price) | collected, market context only | empireflippers, microns, buymicrostartups |
+| `revenue` | Revenue (USD/month) | collected, market context only | empireflippers, microns, buymicrostartups, trustmrr |
+| `capital` | Capital (asking price) | collected, market context only | empireflippers, microns, buymicrostartups, trustmrr |
 | `reviews` | Reviews | **not_collected** (no source has ratings) | none |
 
 `revenue` and `capital` come from for-sale listings. Listings are not linked to ideas, so no

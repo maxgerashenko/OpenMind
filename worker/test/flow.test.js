@@ -115,7 +115,7 @@ test("GET /api/flow returns the whole canvas graph", async () => {
   assert.deepEqual([reviews.status, reviews.enabled, reviews.signals_with_value], ["collected", true, 0]);
   assert.deepEqual(reviews.provided_by, ["applereviews", "wordpressreviews"]);
   assert.equal(body.inputs.find(i => i.id === "revenue").signals_with_value, 1);
-  assert.deepEqual(body.inputs.find(i => i.id === "revenue").provided_by, ["empireflippers", "microns", "buymicrostartups"]);
+  assert.deepEqual(body.inputs.find(i => i.id === "revenue").provided_by, ["empireflippers", "microns", "buymicrostartups", "trustmrr"]);
   assert.equal(body.hypotheses.filter(h => !h.is_custom).length, 8);
   assert.deepEqual(body.hypotheses.filter(h => h.is_custom).map(h => h.id), ["custom_fresh_demand", "custom_real_user_voice", "custom_repeat_pain"]);
   const pay = body.hypotheses.find(h => h.id === "willingness_to_pay");
