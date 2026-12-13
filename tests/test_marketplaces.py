@@ -53,3 +53,110 @@ def test_listing_parsers_tag_listings_not_pain(crawler, html, expected):
 def test_untagged_signal_counts_as_pain():
     sig = RawSignal(source=SourceType.HACKER_NEWS, external_id="1", title="t", url="u")
     assert is_pain_signal(sig)
+
+
+# --- pagination, price and revenue parsing -------------------------------------------------
+
+import asyncio
+import json as _json
+
+import httpx
+
+BFS_CARD = """<article class="result"><div class="result-header"><h2><a href="https://x.test/{n}.aspx">{title}</a></h2></div>
+<div class="result-table">Location: Toronto, Canada Details: Asking Price: $32,790 (CAD) Revenue: $67,500 (CAD) Cash Flow: $70,800 (CAD)
+Asking Price: $32,790 USD. Average Monthly Net Profit: $5,900+ USD.</div></article>"""
+BFS_OPP = """<article class="result"><h2><a href="https://x.test/opp.aspx">App Franchise</a></h2>
+Details: License Fee: $25,000 Total Investment: $25,000+</article>"""
+BFS_GBP = """<article class="result"><h2><a href="https://x.test/uk.aspx">UK App</a></h2>
+Details: Asking Price: £25,000 Revenue: £2,500</article>"""
+
+
+def _bfs_page(n, nxt):
+    link = f'<link rel="next" href="https://x.test/p{nxt}">' if nxt else ""
+    return f"<html><head>{link}</head><body>{BFS_CARD.format(n=n, title=f'App {n}')}{BFS_OPP}</body></html>"
+
+
+def test_bfs_card_parses_price_revenue_and_skips_opportunities():
+    sigs = BusinessesForSaleCrawler("ua").parse(_bfs_page(1, None) + BFS_GBP, "q")
+    assert [s.title for s in sigs] == ["App 1", "UK App"]
+    m = sigs[0].metadata
+    assert m["asking_price"] == 32790.0  # seller's USD restatement
+    assert m["asking_price_local"] == 32790.0 and m["ttm_revenue_local"] == 67500.0 and m["currency"] == "CAD"
+    assert "ttm_revenue" not in m  # CAD is never passed off as USD
+    assert m["monthly_profit"] == 5900.0
+    uk = sigs[1].metadata
+    assert uk["asking_price_local"] == 25000.0 and uk["currency"] == "GBP" and "asking_price" not in uk
+
+
+def _client(handler):
+    from openmind.discovery.base import PoliteClient
+    return PoliteClient(transport=httpx.MockTransport(handler), delay=0, retries=0)
+
+
+def test_bfs_follows_next_links_and_stops_at_last_page():
+    pages = {"/search/apps-for-sale": _bfs_page(1, 2), "/p2": _bfs_page(2, 3), "/p3": _bfs_page(3, None)}
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        return httpx.Response(200, text=pages[req.url.path])
+
+    out = asyncio.run(_run(BusinessesForSaleCrawler("ua"), handler))
+    assert len(out) == 3 and len(calls) == 3
+
+
+def test_pagination_stops_on_403_and_keeps_earlier_pages():
+    def handler(req):
+        if req.url.path == "/p2":
+            return httpx.Response(403, text="challenge")
+        return httpx.Response(200, text=_bfs_page(1, 2))
+
+    crawler = BusinessesForSaleCrawler("ua")
+    out = asyncio.run(_run(crawler, handler))
+    assert len(out) == 1 and "403" in crawler.errors[0]
+
+
+async def _run(crawler, handler):
+    async with _client(handler) as client:
+        return await crawler.crawl(client, "q")
+
+
+def test_bms_uses_embedded_json_numbers():
+    rec = {"id": "01041bf0-47ea-4182-8ef6-371355659b3b", "name": "Modern Tutor", "asking_price": 2500,
+           "ttm_revenue": 12000, "monthly_revenue": 1000, "monthly_profit": 400, "ttm_profit": 4800,
+           "currency": "USD", "revenue_verified": True, "business_type": "saas", "description_short": "Tutoring"}
+    chunk = _json.dumps("x:" + _json.dumps({"listings": [rec]}))
+    html = (f'<script>self.__next_f.push([1,{chunk}])</script>'
+            '<a href="/marketplace/modern-tutor-01041bf0">Modern Tutor Unverified Revenue $0 /mo Profit $0 /mo Asking $2.5K</a>')
+    sig = BuyMicroStartupsCrawler("ua").parse(html, "q")[0]
+    assert sig.metadata["ttm_revenue"] == 12000.0 and sig.metadata["monthly_revenue"] == 1000.0
+    assert sig.metadata["asking_price"] == 2500.0 and sig.metadata["verified"] is True
+
+
+def test_empire_flippers_api_paginates_and_falls_back():
+    def row(i, mon="Application"):
+        # Real API shape: numbers are strings, monetizations/niches are lists of dicts.
+        return {"listing_number": str(i), "listing_status": "For Sale", "niches": [{"niche": "Education"}],
+                "monetizations": [{"monetization": mon}], "listing_price": "100000",
+                "average_annual_net_profit": "60000", "average_monthly_gross_revenue": "9000",
+                "average_annual_gross_revenue": "108000", "annual_listing_multiple": "3.1", "summary": "an app"}
+
+    def handler(req):
+        if req.url.host == "api.empireflippers.com":
+            page = int(req.url.params["page"])
+            rows = [row(1), row(2, "Amazon FBA")] if page == 1 else [row(3, "Subscription")]
+            return httpx.Response(200, json={"data": {"listings": rows, "pages": 2, "page": page}})
+        return httpx.Response(200, text=EF_HTML)
+
+    out = asyncio.run(_run(EmpireFlippersCrawler("ua"), handler))
+    assert [s.metadata["niche"] for s in out] == ["Education", "Education"]  # Amazon FBA dropped
+    m = out[0].metadata
+    assert m["ttm_revenue"] == 108000.0 and m["asking_price"] == 100000.0 and m["multiple"] == "3.1x"
+
+    def broken(req):
+        if req.url.host == "api.empireflippers.com":
+            return httpx.Response(403, text="no")
+        return httpx.Response(200, text=EF_HTML)
+
+    crawler = EmpireFlippersCrawler("ua")
+    assert len(asyncio.run(_run(crawler, broken))) == 1 and crawler.errors
