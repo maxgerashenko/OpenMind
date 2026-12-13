@@ -34,7 +34,7 @@ const VERD = { selected: "Selected", validate_first: "Validate first", rejected:
 const ICON = { selected: "✓", validate_first: "?", rejected: "✕", not_assessable: "–" };
 const SHORT = { pain_urgency: "Pain", market_demand: "Demand", willingness_to_pay: "Pay", competition_moat: "Moat", distribution_access: "Reach", build_feasibility: "Build", time_to_revenue: "Speed", retention_potential: "Retain" };
 const INPUT_ICON = { post_type: "✎", post_age_years: "⏱", threads: "≡", pain_words: "!", budget_words: "B", upvotes: "▲", comments: "“", community: "@", money_mentioned: "$", revenue: "↗", capital: "◆", reviews: "★" };
-const RUN_STATUS = { ok: "OK", partial: "Partly read", empty: "Nothing found", failed: "Failed" };
+const RUN_STATUS = { ok: "OK", partial: "Partly read", empty: "Nothing found", silent: "Went quiet", failed: "Failed" };
 const Verdict = v => h("span", { class: "pill " + v }, h("i", { "aria-hidden": "true" }, ICON[v]), " ", VERD[v]);
 
 /* ---------- state ---------- */

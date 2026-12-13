@@ -157,3 +157,84 @@ def test_backfill_pace_helpers(tmp_path):
     assert backfill_wait_seconds(db, ["hackernews"]) == 60 * 60
     db.set_setting("last_crawl:hackernews", "2026-01-01T00:00:00+00:00")
     assert backfill_pending(db, ["hackernews"]) == []
+
+
+class _Fixed(BaseCrawler):
+    source_type = SourceType.PODCAST
+
+    def __init__(self, n):
+        super().__init__("t")
+        self.n = n
+
+    async def crawl(self, client, query, limit=15, **kwargs):
+        return [RawSignal(source=SourceType.PODCAST, external_id=f"e{i}-{self.n}", title=f"ep {i}",
+                          url=f"https://x.test/{i}-{self.n}", query=query) for i in range(self.n)]
+
+
+def _pod(db, n):
+    r = CrawlRequest(query="invoicing", sources=[SourceType.PODCAST])
+    run = asyncio.run(run_discovery_pipeline(r, db, Settings(), llm_client=None, crawlers={SourceType.PODCAST: _Fixed(n)}))
+    return {x["source_id"]: x for x in db.get_run_sources(run.id)}["podcast"]
+
+
+def test_silent_source_is_flagged(tmp_path):
+    db = Database(tmp_path / "t.db")
+    for n in (10, 11, 12):
+        assert _pod(db, n)["status"] == "ok"
+    quiet = _pod(db, 0)
+    assert quiet["status"] == "silent" and "averaged" in quiet["error"]
+    assert _pod(db, 11)["status"] == "ok"
+
+
+def test_a_big_fall_is_flagged_too(tmp_path):
+    db = Database(tmp_path / "t.db")
+    for n in (20, 22, 21):
+        _pod(db, n)
+    assert _pod(db, 2)["status"] == "silent"
+
+
+def test_database_refuses_a_second_copy_from_another_run(tmp_path):
+    db = Database(tmp_path / "t.db")
+    from openmind.models import DiscoveryRun
+    for rid in ("r1", "r2"):
+        db.save_run(DiscoveryRun(id=rid, query="q", sources=[SourceType.PODCAST], preset_id="p"))
+    sig = lambda: RawSignal(source=SourceType.PODCAST, external_id="same", title="t", url="https://x.test/s", query="q")
+    assert db.save_signals("r1", [sig()]) == 1
+    assert db.save_signals("r2", [sig()]) == 0  # a parallel crawl cannot add the repeat
+    assert db.save_signals("r1", [sig()]) == 0
+
+
+def test_retry_once_on_a_dropped_connection():
+    import httpx
+    from openmind.discovery.base import PoliteClient
+
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ConnectError("boom")
+        return httpx.Response(200, json={})
+
+    async def go():
+        async with PoliteClient(delay=0, retry_wait=0, transport=httpx.MockTransport(handler)) as c:
+            return await c.get("https://x.test/")
+
+    assert asyncio.run(go()).status_code == 200 and len(calls) == 2
+
+
+def test_429_is_not_retried():
+    import httpx
+    from openmind.discovery.base import PoliteClient
+
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(429)
+
+    async def go():
+        async with PoliteClient(delay=0, retry_wait=0, transport=httpx.MockTransport(handler)) as c:
+            return await c.get("https://x.test/")
+
+    assert asyncio.run(go()).status_code == 429 and len(calls) == 1

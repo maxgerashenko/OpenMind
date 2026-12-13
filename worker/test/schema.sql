@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS signals (
     UNIQUE(run_id, source, external_id)
 );
 
+-- Database-level rule against repeats across runs. Partial: only rows crawled from this date on,
+-- because older rows hold repeats that are kept until Max decides to clean them up.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_source_ext_new
+    ON signals(source, external_id) WHERE crawled_at >= '2026-12-13T12:00:00';
+
 CREATE TABLE IF NOT EXISTS pain_points (
     id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,

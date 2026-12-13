@@ -1,5 +1,6 @@
 """End-to-end orchestration pipeline: crawl -> save -> extract -> evaluate -> persist."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
@@ -14,6 +15,39 @@ from openmind.flow import classify_post
 from openmind.llm import LLMClient, build_llm_client
 from openmind.models import CrawlRequest, DiscoveryRun, RawSignal, SignalKind, SourceType, is_pain_signal
 from openmind.storage.db import Database, idea_key
+
+
+FETCHED_PREFIX = "fetched_history:"  # JSON list: items each source returned in its last runs
+HISTORY_RUNS = 3
+
+
+def _flag_silent_sources(report: list[dict], db: Database, skip: set[str] = frozenset()) -> list[dict]:
+    """Compare what each source returned (before any filtering) with its last few runs. A drop to
+    zero, or to under a quarter of the usual, is flagged: status "silent" plus a note. A source
+    that returned nothing because it failed already has its own status. Sources whose search is limited by date on the server
+    items newer than a cutoff (`skip`) are not compared: a small or empty answer is normal there."""
+    out = []
+    for r in report:
+        if r["source_id"] in skip:
+            out.append(r)
+            continue
+        sid, fetched = r["source_id"], int(r.get("signal_count", 0))
+        try:
+            hist = [int(x) for x in json.loads(db.get_setting(FETCHED_PREFIX + sid) or "[]")]
+        except (ValueError, TypeError):
+            hist = []
+        recent = hist[-HISTORY_RUNS:]
+        row = {**r, "fetched": fetched}
+        if len(recent) >= 2 and r.get("status") in ("ok", "partial", "empty"):
+            usual = sum(recent) / len(recent)
+            if usual > 0 and (fetched == 0 or (usual >= 8 and fetched < usual / 4)):
+                row["status"] = "silent"
+                note = f"returned {fetched} items; the last {len(recent)} runs averaged {usual:.0f}"
+                row["error"] = "; ".join(x for x in (r.get("error"), note) if x)
+        out.append(row)
+        if r.get("status") != "failed":
+            db.set_setting(FETCHED_PREFIX + sid, json.dumps((hist + [fetched])[-10:]))
+    return out
 
 
 def _drop_already_seen(
@@ -231,6 +265,7 @@ async def run_discovery_pipeline(
             reddit_client_secret=cfg.reddit_client_secret,
             reddit_user_agent=cfg.reddit_user_agent,
         )
+        source_report = _flag_silent_sources(source_report, db, set(BACKFILL_SOURCES))
         signals, source_report = _drop_older_than_cutoff(signals, source_report, since, {k: b for k, (_, b) in windows.items()})
         # Posts an earlier crawl already stored are not saved again: the nightly crawl would
         # otherwise re-count the same posts and inflate every score built on them.

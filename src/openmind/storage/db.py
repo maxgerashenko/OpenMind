@@ -78,6 +78,11 @@ CREATE TABLE IF NOT EXISTS signals (
     UNIQUE(run_id, source, external_id)
 );
 
+-- Database-level rule against repeats across runs. Partial: only rows crawled from this date on,
+-- because older rows hold repeats that are kept until Max decides to clean them up.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_source_ext_new
+    ON signals(source, external_id) WHERE crawled_at >= '2026-12-13T12:00:00';
+
 CREATE TABLE IF NOT EXISTS pain_points (
     id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -525,13 +530,19 @@ class Database:
             )
             for sig in signals
         ]
+        # Insert only if no earlier run already stored this (source, external_id): a second,
+        # overlapping crawl (Mac and GitHub, say) cannot add repeats.
         sql = """
             INSERT OR IGNORE INTO signals (
                 id, run_id, source, external_id, title, body, url, author,
                 community, engagement_score, comment_count, published_at,
                 crawled_at, query, metadata_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (
+                SELECT 1 FROM signals WHERE source = ? AND external_id = ? AND run_id != ?
+            )
             """
+        rows = [r + (r[2], r[3], r[1]) for r in rows]
         with self._connect() as conn:
             if self._d1:
                 return conn.executemany(sql, rows)
