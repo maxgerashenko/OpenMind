@@ -231,7 +231,7 @@ function counts(b) {
 
 /* ---------- canvas: nodes and lines ---------- */
 const COLS = {
-  source: { x: 20, w: 180, step: 92, label: "Sources", cls: "source" },
+  source: { x: 20, w: 180, step: 106, label: "Sources", cls: "source" },
   dataset: { x: 228, w: 140, label: "Dataset", cls: "data" },
   input: { x: 396, w: 190, step: 96, label: "Inputs", cls: "input" },
   hypothesis: { x: 622, w: 236, step: 146, label: "Hypotheses", cls: "hyp" },
@@ -352,6 +352,16 @@ function inputState(x) {
   if (!x.signals_with_value) return { tag: "no values", line: "filled in at the next crawl" };
   return { tag: x.per_idea ? "" : "context only", line: `in ${num(x.signals_above_zero)} of ${num(x.signals_with_value)} signals` };
 }
+// Backfill bar: the track is the last 6 months (left = oldest, right = today). It fills from the
+// right, so 5% means only the most recent days are collected and 100% is the full 6 months.
+function backfillBar(x, big) {
+  const b = x.backfill;
+  if (!b || !b.applies) return h("div", { class: "bkf na" }, "No backfill (no date search)");
+  const label = b.state === "done" ? "6 months collected" : b.state === "not_started" ? "Backfill not started" : `Backfill ${b.percent}% of 6 months`;
+  return h("div", { class: "bkf" + (b.state === "done" ? " done" : "") + (big ? " wide" : ""), title: label + (b.covered_back_to && b.state !== "done" ? ", back to " + fmtDate(b.covered_back_to) : "") },
+    h("div", { class: "bkt" }, h("i", { style: `width:${b.percent}%` })),
+    h("div", { class: "bkl" }, h("span", {}, big ? "6 months ago" : label), big ? h("span", {}, label) : null, big ? h("span", {}, "today") : null));
+}
 function nodeBody(n) {
   if (n.type === "source") {
     const x = source(n.id), issue = sourceIssue(x);
@@ -359,7 +369,8 @@ function nodeBody(n) {
       h("div", { class: "nm" },
         h("label", { class: "sw mini-sw", title: x.enabled ? "Active" : "Not active" },
           h("input", { type: "checkbox", checked: x.enabled, disabled: !canEdit(), "aria-label": x.name + " active", onchange: () => setSource(x, !x.enabled) }), h("span", { class: "tr" })),
-        x.enabled ? "Active" : "Not active", issue ? " · " + issue : "", h("span", { class: "grow" }), h("b", {}, num(x.signals)))];
+        x.enabled ? "Active" : "Not active", issue ? " · " + issue : "", h("span", { class: "grow" }), h("b", {}, num(x.signals))),
+      x.has_crawler ? backfillBar(x) : null];
   }
   if (n.type === "dataset") return [h("div", { class: "nt" }, flow.dataset.label), h("div", { class: "bign" }, num(flow.dataset.signals)), h("div", { class: "nm" }, `posts, ${flow.dataset.active_sources} active sources`)];
   if (n.type === "input") {
@@ -451,6 +462,7 @@ function Pane() {
     const lr = x.last_run;
     return h("aside", { class: "pane" }, head("Source", x.name), h("p", { class: "sub" }, x.description),
       h("div", { class: "kvs" }, kv("Status", x.enabled ? "Active" : "Not active"), kv("Signals", num(x.signals)), kv("Last crawl", fmtDate(x.last_crawled_at)), kv("Id", x.id)),
+      x.has_crawler ? h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.backfill && x.backfill.applies ? "Fills from today back to 6 months ago, one slice per run." : "Only Hacker News can be searched by date, so the others collect just what is new.")) : null,
       !x.has_crawler ? h("div", { class: "warn" }, "No crawler exists for this source yet, so it collects nothing. A crawler has to be added in code.") : null,
       lr ? (lr.status === "ok" ? h("p", { class: "sub" }, `Last run: ${num(lr.signal_count)} signals.`) : h("div", { class: "warn" }, `Last run: ${RUN_STATUS[lr.status] || lr.status}${lr.error ? " (" + lr.error + ")" : ""}, ${num(lr.signal_count)} signals.`)) : x.has_crawler ? h("p", { class: "sub" }, "Per-source crawl status is recorded from the next crawl.") : null,
       safeUrl(x.url) ? h("p", { class: "sub wrap" }, ext(x.url)) : null,

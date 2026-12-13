@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js";
 import { evaluate } from "../src/index.js";
-import { evaluateBoard } from "../src/flow.js";
+import { evaluateBoard, backfillProgress } from "../src/flow.js";
 import { scoreSpec, validateSpec } from "../src/custom.js";
 import presets from "../src/presets.json" with { type: "json" };
 
@@ -412,4 +412,24 @@ test("GET /api/ideas/:id lists linked real apps with method and confidence", asy
   assert.equal(body.linked_apps_checked, true);
   assert.deepEqual(body.linked_apps.map(a => [a.name, a.method, a.confidence]), [["Nichestarter", "launch_post", 0.9], ["Invoice app", "listing_keywords", 0.45]]);
   assert.equal(body.linked_apps[1].details.revenue, 1200);
+});
+
+test("backfill progress counts back from today over 6 months", () => {
+  const now = Date.parse("2026-12-13T00:00:00Z");
+  const iso = days => new Date(now - days * 864e5).toISOString();
+  const get = o => ({ get: k => o[k] });
+  assert.deepEqual(backfillProgress("reddit", get({}), now).state, "not_applicable");
+  assert.equal(backfillProgress("hackernews", get({}), now).percent, 0);
+  assert.equal(backfillProgress("hackernews", get({ "backfill_to:hackernews": iso(30) }), now).percent, 16);
+  const done = backfillProgress("hackernews", get({ "last_crawl:hackernews": iso(1), "backfill_to:hackernews": iso(100) }), now);
+  assert.equal(done.percent, 100); assert.equal(done.state, "done");
+});
+
+test("GET /api/flow exposes backfill per source", async () => {
+  const { env, sqlite } = makeEnv();
+  sqlite.prepare("INSERT INTO settings VALUES ('backfill_to:hackernews', ?)").run(new Date(Date.now() - 30 * 864e5).toISOString());
+  const { body } = await api(env, "GET", "/api/flow");
+  const by = Object.fromEntries(body.sources.map(s => [s.id, s.backfill]));
+  assert.equal(by.hackernews.state, "running"); assert.equal(by.hackernews.percent, 16);
+  assert.equal(by.microns.applies, false);
 });
