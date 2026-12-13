@@ -54,12 +54,26 @@ class TrustMRRCrawler(BaseCrawler):
         super().__init__(user_agent, timeout)
         self.api_key = api_key.strip()
         self.sleep = asyncio.sleep  # replaced in tests
+        # Where the next run should start: set by crawl(), saved by the pipeline as the source's
+        # page cursor, so every run (nightly or extra) continues with startups it has not read.
+        self.next_cursor: int | None = None
 
     def _start_page(self, pages: int, total: int, today: date | None = None, hour: int = 0) -> int:
         """Rotate through the catalogue: each day continues where the previous day's slice ended, and
         `hour` (0 to 23) moves a further slice along so two runs in one day do not repeat each other."""
         all_pages = max(1, -(-total // PAGE_SIZE))
         return (((today or date.today()).toordinal() * pages) + hour * pages) % all_pages + 1
+
+    @staticmethod
+    def _gap(config: dict) -> tuple[int, int]:
+        """(low, high) pages to skip between one run's end and the next run's start. Default 2 to 10."""
+        raw = config.get("page_gap")
+        try:
+            lo, hi = int(raw[0]), int(raw[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            lo, hi = 2, 10
+        lo = max(0, lo)
+        return lo, max(lo, hi)
 
     def to_signal(self, row: dict, query: str) -> RawSignal | None:
         slug = str(row.get("slug") or "").strip()
@@ -145,7 +159,15 @@ class TrustMRRCrawler(BaseCrawler):
         if config.get("on_sale_only"):
             params_extra["onSale"] = "true"
         total = self.DEFAULT_TOTAL
-        page = int(config["start_page"]) if str(config.get("start_page") or "").isdigit() else self._start_page(pages, total, hour=datetime.now().hour)
+        if str(config.get("start_page") or "").isdigit():
+            page = int(config["start_page"])
+        elif str(config.get("cursor") or "").isdigit():
+            page = max(1, int(config["cursor"]))  # continue after the previous run
+        else:
+            page = self._start_page(pages, total, hour=datetime.now().hour)
+        gap_lo, gap_hi = self._gap(config)
+        self.next_cursor = None
+        last_ok = None
         out: list[RawSignal] = []
         seen: set[str] = set()
         visited: set[int] = set()
@@ -179,6 +201,7 @@ class TrustMRRCrawler(BaseCrawler):
             except Exception as exc:
                 self.note_error(exc)
                 break
+            last_ok = page
             rows = body.get("data") if isinstance(body, dict) else None
             meta = (body.get("meta") if isinstance(body, dict) else None) or {}
             for row in rows or []:
@@ -194,4 +217,12 @@ class TrustMRRCrawler(BaseCrawler):
                 page = 1  # end of the directory: wrap round to the top
             else:
                 page += 1
+        if last_ok is not None:
+            # Next run starts a random 2 to 10 pages past where this one stopped (config page_gap),
+            # wrapping round the catalogue, so runs keep landing on startups not read yet.
+            all_pages = max(1, -(-total // PAGE_SIZE))
+            if page == 1:  # reached the end of the directory
+                self.next_cursor = 1 + random.randint(0, gap_hi - 1)
+            else:
+                self.next_cursor = (page - 1 + random.randint(gap_lo, gap_hi)) % all_pages + 1
         return out

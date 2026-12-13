@@ -79,7 +79,7 @@ def seed_local(db: Database, cfg: dict[str, Any]) -> None:
         _insert(conn, "settings", cfg.get("crawl_state") or [])
 
 
-CRAWL_STATE_PREFIXES = ("last_crawl:", "backfill_to:", "backfill_at:", "backfill_slow:", "fetched_history:")
+CRAWL_STATE_PREFIXES = ("last_crawl:", "backfill_to:", "backfill_at:", "backfill_slow:", "fetched_history:", "page_cursor:")
 
 
 def push_crawl_state(client: "RunnerClient", db: Database, before: dict[str, str]) -> int:
