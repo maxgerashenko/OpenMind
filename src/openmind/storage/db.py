@@ -29,6 +29,7 @@ from openmind.sources import (
     SETTINGS_SEED_SQL,
     Source,
 )
+from openmind.niche import CompanyIndex, compute_company_inputs, idea_niche_text
 from openmind.flow import (
     FLOW_EDGE_SEED_SQL,
     FLOW_SCHEMA_SQL,
@@ -309,8 +310,10 @@ class Database:
     def save_idea_inputs(
         self, run_id: str, ideas: list[BusinessIdea],
         pain_points: list[PainPoint], signals: list[RawSignal],
+        companies: CompanyIndex | None = None, query: str = "",
     ) -> int:
-        """Store the input values behind each idea (its pain point plus linked posts)."""
+        """Store the input values behind each idea (its pain point plus linked posts, and the
+        funded companies in its niche when a company directory is given)."""
         pp_by_id = {pp.id: pp for pp in pain_points}
         sig_by_id = {s.id: s for s in signals}
         rows: list[tuple[Any, ...]] = []
@@ -320,6 +323,10 @@ class Database:
                 continue
             linked = [sig_by_id[sid] for sid in pp.signal_ids if sid in sig_by_id]
             rows += [(idea.id, run_id, input_id, num, text) for input_id, num, text in compute_idea_inputs(pp, linked)]
+            rows += [
+                (idea.id, run_id, input_id, num, text)
+                for input_id, num, text in compute_company_inputs(idea_niche_text(idea, pp), companies, query)
+            ]
         return self._insert_many(
             "INSERT OR REPLACE INTO idea_inputs (idea_id, run_id, input_id, value_num, value_text) "
             "VALUES (?, ?, ?, ?, ?)",
@@ -384,6 +391,77 @@ class Database:
                 run_id, self.get_ideas(run_id), self.get_pain_points(run_id), signals
             )
             done["runs"] += 1
+        return done
+
+    def company_index(self) -> CompanyIndex:
+        """Every stored Y Combinator company, prepared for matching ideas to their niche."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, run_id, external_id, title, body, url, metadata_json FROM signals WHERE source = ?",
+                (SourceType.Y_COMBINATOR.value,),
+            ).fetchall()
+        return CompanyIndex([
+            RawSignal(
+                id=r["id"], run_id=r["run_id"], source=SourceType.Y_COMBINATOR, external_id=r["external_id"],
+                title=r["title"], body=r["body"] or "", url=r["url"], metadata=json.loads(r["metadata_json"] or "{}"),
+            )
+            for r in rows
+        ])
+
+    def backfill_company_inputs(self) -> dict[str, int]:
+        """Fill the Y Combinator inputs for ideas and company records stored before they existed. Idempotent."""
+        done = {"ideas": 0, "company_signals": 0}
+        with self._connect() as conn:
+            todo_signals = conn.execute(
+                "SELECT COUNT(*) AS n FROM signals WHERE source = ? AND id NOT IN "
+                "(SELECT signal_id FROM signal_inputs WHERE input_id = 'yc_companies')",
+                (SourceType.Y_COMBINATOR.value,),
+            ).fetchone()["n"]
+            todo_ideas = [
+                r["id"] for r in conn.execute(
+                    "SELECT id FROM ideas WHERE id NOT IN "
+                    "(SELECT idea_id FROM idea_inputs WHERE input_id = 'yc_companies')"
+                ).fetchall()
+            ]
+        if not todo_signals and not todo_ideas:
+            return done
+        index = self.company_index()
+        if not len(index):
+            return done
+        if todo_signals:
+            with self._connect() as conn:
+                have = {
+                    r["signal_id"] for r in conn.execute(
+                        "SELECT signal_id FROM signal_inputs WHERE input_id = 'yc_companies'"
+                    ).fetchall()
+                }
+            by_run: dict[str, list[RawSignal]] = {}
+            for company, _, _ in index.rows:
+                if company.id not in have:
+                    by_run.setdefault(company.run_id, []).append(company)
+            for run_id, companies in by_run.items():
+                self.save_signal_inputs(run_id, companies)
+                done["company_signals"] += len(companies)
+        if todo_ideas:
+            wanted = set(todo_ideas)
+            queries = {r.id: r.query for r in self.list_runs(limit=100_000)}
+            pps: dict[str, dict[str, PainPoint]] = {}
+            rows: list[tuple[Any, ...]] = []
+            for idea in self.get_ideas():
+                if idea.id not in wanted:
+                    continue
+                if idea.run_id not in pps:
+                    pps[idea.run_id] = {p.id: p for p in self.get_pain_points(idea.run_id)}
+                found = compute_company_inputs(
+                    idea_niche_text(idea, pps[idea.run_id].get(idea.pain_point_id)), index, queries.get(idea.run_id, "")
+                )
+                rows += [(idea.id, idea.run_id, input_id, num, text) for input_id, num, text in found]
+                done["ideas"] += 1
+            self._insert_many(
+                "INSERT OR REPLACE INTO idea_inputs (idea_id, run_id, input_id, value_num, value_text) "
+                "VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
         return done
 
     def save_idea_matches(

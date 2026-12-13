@@ -203,7 +203,7 @@ def test_registered_seeded_and_migrated(sid, stype, total):
     assert getattr(SourceType, stype) in build_crawlers("ua")
     row = next(r for r in SEED_ROWS if r[0] == sid)
     assert row[4] == 1 and "Disabled" not in row[2]
-    assert SOURCE_PROVIDES[sid] == []
+    assert sid in SOURCE_PROVIDES
     sql = (Path(__file__).parent.parent / "migrations" / "0013_ycombinator_buildinpublic_sources.sql").read_text()
     assert f"('estimated_total:{sid}', '{total}')" in sql and f"WHERE id = '{sid}'" in sql
 
