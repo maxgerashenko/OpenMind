@@ -205,6 +205,21 @@ export function backfillProgress(id, settings, now = Date.now()) {
   return { applies: true, percent: pct, state: "running", covered_back_to: to, days: BACKFILL_DAYS };
 }
 
+// Sources with no date history but a countable total (listings on a marketplace). The bar fills
+// left to right as collected / estimated total. Edit the numbers here, or override one without a
+// deploy by setting D1 settings key `estimated_total:<source id>` to a number. Sources not listed
+// (and without a setting) have no known total, so they show no bar.
+export const ESTIMATED_TOTALS = { empireflippers: 160, businessesforsale: 83 };
+
+export function totalProgress(id, signals, settings) {
+  if (supportsHistory(id)) return { applies: false, percent: null, collected: signals, total: null, origin: null };
+  const raw = Number(settings.get("estimated_total:" + id));
+  const fromSetting = Number.isFinite(raw) && raw > 0;
+  const total = fromSetting ? raw : ESTIMATED_TOTALS[id];
+  if (!total) return { applies: false, percent: null, collected: signals, total: null, origin: null };
+  return { applies: true, percent: Math.min(100, Math.floor((signals / total) * 100)), collected: signals, total, origin: fromSetting ? "setting" : "default" };
+}
+
 export async function getFlow(db) {
   const loaded = await loadRunsAndIdeas(db);
   const { runs, ideas, customs } = loaded;
@@ -216,7 +231,7 @@ export async function getFlow(db) {
     all(db, "SELECT value FROM settings WHERE key = 'crawl_query'"),
     all(db, "SELECT input_id, source, COUNT(*) AS n, SUM(CASE WHEN value_num > 0 THEN 1 ELSE 0 END) AS positive, AVG(value_num) AS avg FROM signal_inputs GROUP BY input_id, source"),
     all(db, "SELECT rs.* FROM run_sources rs WHERE rs.run_id = (SELECT id FROM runs ORDER BY created_at DESC LIMIT 1)"),
-    all(db, "SELECT key, value FROM settings WHERE key LIKE 'last_crawl:%' OR key LIKE 'backfill_to:%'"),
+    all(db, "SELECT key, value FROM settings WHERE key LIKE 'last_crawl:%' OR key LIKE 'backfill_to:%' OR key LIKE 'estimated_total:%'"),
   ]);
   const crawlSettings = new Map(backfillRows.map(r => [r.key, r.value]));
   const last = latestRun(runs);
@@ -238,6 +253,7 @@ export async function getFlow(db) {
       last_crawled_at: statBySource.get(s.id)?.last ?? null,
       supports_history: supportsHistory(s.id),
       backfill: backfillProgress(s.id, crawlSettings),
+      estimated_total: totalProgress(s.id, statBySource.get(s.id)?.n ?? 0, crawlSettings),
       last_run: lr ? { status: lr.status, signal_count: lr.signal_count, error: lr.error, returned: lr.returned ?? null, dated: lr.dated ?? null, engaged: lr.engaged ?? null } : null,
     };
   });
