@@ -231,10 +231,10 @@ function counts(b) {
 
 /* ---------- canvas: nodes and lines ---------- */
 const COLS = {
-  source: { x: 20, w: 180, step: 106, label: "Sources", cls: "source" },
+  source: { x: 20, w: 180, step: 124, label: "Sources", cls: "source" },
   dataset: { x: 228, w: 140, label: "Dataset", cls: "data" },
-  input: { x: 396, w: 190, step: 96, label: "Inputs", cls: "input" },
-  hypothesis: { x: 622, w: 236, step: 146, label: "Hypotheses", cls: "hyp" },
+  input: { x: 396, w: 190, step: 108, label: "Inputs", cls: "input" },
+  hypothesis: { x: 622, w: 236, step: 156, label: "Hypotheses", cls: "hyp" },
   board: { x: 898, w: 244, step: 168, label: "Boards", cls: "board" },
 };
 const TOP = 46, PORT = 21;
