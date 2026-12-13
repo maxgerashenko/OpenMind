@@ -23,6 +23,9 @@ from typing import Any
 from pydantic import BaseModel
 
 from openmind.agents.analyzer import (
+    is_review_signal,
+    pain_keywords_for,
+    review_stars,
     B2B_BUDGET_KEYWORDS,
     PAIN_KEYWORDS,
     money_mentions,
@@ -514,8 +517,12 @@ def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, st
         if review:
             out.append(("reviews", review[0], review[1]))
     if "pain_words" in provides:
-        hits = sorted(_tokens(text) & PAIN_KEYWORDS)
-        out.append(("pain_words", float(len(hits)), ", ".join(hits)))
+        hits = sorted(_tokens(text) & pain_keywords_for(signal))
+        detail = ", ".join(hits)
+        stars = review_stars(signal) if is_review_signal(signal) else None
+        if stars:  # the star rating is what scores review pain; words are detail
+            detail = f"{stars}-star review" + (f"; {detail}" if detail else "")
+        out.append(("pain_words", float(len(hits)), detail))
     if "budget_words" in provides:
         hits = sorted(_tokens(text) & B2B_BUDGET_KEYWORDS)
         out.append(("budget_words", float(len(hits)), ", ".join(hits)))

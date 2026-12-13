@@ -91,6 +91,24 @@ def test_reviews_migration_matches_seed_rows():
         assert f"VALUES ('{row[0]}'," in sql
 
 
+def test_star_rating_drives_review_pain():
+    from datetime import datetime, timezone
+    from openmind.agents.analyzer import _heuristic_extract_pain_points
+    from openmind.models import RawSignal, SourceType
+
+    def rev(i, stars, body):
+        return RawSignal(source=SourceType.WORDPRESS_REVIEWS, external_id=str(i), url="http://x/"+str(i), title="Plugin: ok",
+                         body=body, community="Plugin", published_at=datetime.now(timezone.utc),
+                         metadata={"review_rating": stars} if stars else {})
+
+    one = rev(1, 1, "It stopped working after the update and nobody answers.")  # 0 old pain words
+    three = rev(2, 3, "It stopped working after the update and nobody answers.")
+    none = rev(3, None, "It stopped working after the update and nobody answers.")
+    pts = {p.signal_ids[0]: p for p in _heuristic_extract_pain_points([one, three, none], "q", 5)}
+    assert pts[one.id].severity > pts[three.id].severity > pts[none.id].severity
+    assert pts[one.id].severity >= 8.0
+    assert "1-star review" in pts[one.id].frequency_signal
+
 @pytest.mark.asyncio
 async def test_apple_pages_through_reviews_and_stops_on_empty_page():
     pages = {1: [_entry(f"a{i}", 1, "Exporting invoices is broken for me every week") for i in range(3)],
