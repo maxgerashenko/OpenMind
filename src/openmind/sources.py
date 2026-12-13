@@ -77,8 +77,10 @@ MARKETPLACE_SEED_ROWS: list[tuple[Any, ...]] = [
      "https://dealslide.com/mobile-apps-for-sale", 0, "{}", _MKT_AT),
     ("bizbuysell", "BizBuySell (software & apps)", "Business-for-sale marketplace." + _BLOCKED,
      "https://www.bizbuysell.com/software-and-app-companies-for-sale/", 0, "{}", _MKT_AT),
-    ("appacquire", "AppAcquire", "App marketplace." + _BLOCKED,
-     "https://appacquire.com/", 0, "{}", _MKT_AT),
+    ("appacquire", "AppAcquire",
+     "iOS and Android apps for sale (price, monthly revenue, downloads, platform, category, listed date). "
+     "robots.txt allows crawling; one request reads the whole catalogue." + _LISTING,
+     "https://appacquire.com/apps", 1, "{}", _MKT_AT),
     ("trustmrr", "TrustMRR", TRUSTMRR_DESCRIPTION, "https://trustmrr.com/", 1, TRUSTMRR_CONFIG, _MKT_AT),
     ("starterstory", "Starter Story", "Founder case studies and ideas. Disabled: content sits behind a login wall.",
      "https://www.starterstory.com/home", 0, "{}", _MKT_AT),

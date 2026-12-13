@@ -378,6 +378,7 @@
         "empireflippers",
         "microns",
         "buymicrostartups",
+        "appacquire",
         "trustmrr"
       ],
       "read_from": "marketplace listings (trailing-12-month revenue is divided by 12)",
@@ -394,6 +395,7 @@
         "empireflippers",
         "microns",
         "buymicrostartups",
+        "appacquire",
         "trustmrr"
       ],
       "read_from": "marketplace listings",
@@ -416,6 +418,10 @@
     }
   ],
   "source_provides": {
+    "appacquire": [
+      "revenue",
+      "capital"
+    ],
     "applereviews": [
       "pain_words",
       "budget_words",

@@ -160,3 +160,69 @@ def test_empire_flippers_api_paginates_and_falls_back():
 
     crawler = EmpireFlippersCrawler("ua")
     assert len(asyncio.run(_run(crawler, broken))) == 1 and crawler.errors
+
+
+# --- AppAcquire -----------------------------------------------------------------------------
+
+import json as _json
+from openmind.discovery import build_crawlers
+from openmind.discovery.marketplaces import AppAcquireCrawler
+
+_AA_REC = {
+    "id": "lMONMUTQh8rVCoQHe0ck", "href": "/apps/productivity/ai-image-generator-yume",
+    "title": "AI Image Generator Yume", "category": "Productivity", "platform": "iOS",
+    "appStoreLink": "https://apps.apple.com/app/id6502190809", "listingType": "single",
+    "monetization": ["subscription"], "isVerified": True, "price": 35000,
+    "monthlyRevenue": {"value": 2829.2, "source": "verified"}, "downloads": "6.64K+",
+    "createdAt": "2026-10-04T12:23:46.618Z", "searchText": "ai image generator yume productivity", "blurb": "Turns prompts into images.",
+}
+
+
+def _aa_html(*records):
+    chunk = '3:[{"apps":' + _json.dumps(list(records)) + ',"totalCount":2}]'
+    return f"<html><script>self.__next_f.push([1,{_json.dumps(chunk)}])</script></html>"
+
+
+def test_appacquire_parses_listing_record():
+    other = {**_AA_REC, "id": "zzz", "href": "/apps/games/foo", "title": "Foo", "monthlyRevenue": {"value": 0.1, "source": "reported"}}
+    sigs = AppAcquireCrawler("ua").parse(_aa_html(_AA_REC, other, {"id": "x", "title": "not a listing"}), "q")
+    assert [s.title for s in sigs] == ["AI Image Generator Yume", "Foo"]
+    s = sigs[0]
+    assert s.source == SourceType.APP_ACQUIRE and s.external_id == "lMONMUTQh8rVCoQHe0ck"
+    assert s.url == "https://appacquire.com/apps/productivity/ai-image-generator-yume"
+    assert s.published_at is not None and s.published_at.year == 2026 and s.published_at.tzinfo is not None
+    assert s.metadata["signal_kind"] == "listing" and not is_pain_signal(s)
+    assert s.metadata["asking_price"] == 35000 and s.metadata["monthly_revenue"] == 2829.2
+    assert s.metadata["revenue_source"] == "verified" and s.metadata["platform"] == "iOS"
+    assert s.body == "Turns prompts into images."
+
+
+def test_appacquire_empty_or_changed_page_returns_nothing():
+    assert AppAcquireCrawler("ua").parse("<html>challenge</html>", "q") == []
+
+
+@pytest.mark.parametrize("status", [429, 403])
+def test_appacquire_stops_on_rate_limit(status):
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        return httpx.Response(status)
+
+    crawler = AppAcquireCrawler("ua")
+    assert asyncio.run(_run(crawler, handler)) == []
+    assert calls == ["/apps"]  # no retry, no second page
+    assert crawler.errors
+
+
+def test_appacquire_crawl_end_to_end():
+    out = asyncio.run(_run(AppAcquireCrawler("ua"), lambda req: httpx.Response(200, text=_aa_html(_AA_REC))))
+    assert len(out) == 1 and out[0].external_id == "lMONMUTQh8rVCoQHe0ck"
+
+
+def test_appacquire_registered_and_seeded():
+    from openmind.sources import SEED_ROWS
+
+    assert SourceType.APP_ACQUIRE in build_crawlers("ua")
+    row = next(r for r in SEED_ROWS if r[0] == "appacquire")
+    assert row[4] == 1 and row[3] == "https://appacquire.com/apps"

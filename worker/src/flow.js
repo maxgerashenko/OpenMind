@@ -212,7 +212,7 @@ export function backfillProgress(id, settings, now = Date.now()) {
 // Numbers from the source analysis doc ("Total for the bar"). Hacker News is not listed: it has date history.
 export const ESTIMATED_TOTALS = {
   reddit: 3000, podcast: 3000, applereviews: 4000, wordpressreviews: 4000,
-  empireflippers: 21, businessesforsale: 83, microns: 14, buymicrostartups: 10,
+  empireflippers: 21, businessesforsale: 83, microns: 14, buymicrostartups: 10, appacquire: 185,
   trustmrr: 3000, // for-sale startups only; same figure as DEFAULT_TOTAL in discovery/trustmrr.py (the crawler reads only on-sale ones)
 };
 

@@ -31,6 +31,7 @@ class SourceType(str, Enum):
     BUSINESSES_FOR_SALE = "businessesforsale"
     MICRONS = "microns"
     BUY_MICRO_STARTUPS = "buymicrostartups"
+    APP_ACQUIRE = "appacquire"
     # Verified-revenue startup directory, read through its official API (key required).
     TRUSTMRR = "trustmrr"
     # Founder-interview podcast episodes (config.rss_urls on the source row).

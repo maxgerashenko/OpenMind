@@ -149,6 +149,7 @@ SOURCE_PROVIDES: dict[str, list[str]] = {
     "businessesforsale": [],  # the page exposes titles only (profit sometimes, never revenue/price)
     "microns": ["revenue", "capital"],
     "buymicrostartups": ["revenue", "capital"],
+    "appacquire": ["revenue", "capital"],
     "trustmrr": ["revenue", "capital"],
 }
 
