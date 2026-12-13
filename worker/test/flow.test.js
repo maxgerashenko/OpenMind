@@ -444,10 +444,10 @@ test("GET /api/flow exposes backfill per source", async () => {
 test("estimated total bar fills collected / total for sources without history", async () => {
   const { totalProgress } = await import("../src/flow.js");
   const get = o => ({ get: k => o[k] });
-  assert.equal(totalProgress("empireflippers", 80, get({})).percent, 50);
-  assert.equal(totalProgress("empireflippers", 80, get({})).origin, "default");
-  assert.equal(totalProgress("empireflippers", 80, get({ "estimated_total:empireflippers": "100" })).percent, 80);
+  assert.equal(totalProgress("businessesforsale", 41, get({})).percent, 49);
+  assert.equal(totalProgress("businessesforsale", 41, get({})).origin, "default");
+  assert.equal(totalProgress("businessesforsale", 80, get({ "estimated_total:businessesforsale": "100" })).percent, 80);
   assert.equal(totalProgress("empireflippers", 500, get({})).percent, 100);
-  assert.equal(totalProgress("microns", 5, get({})).applies, false);
+  assert.equal(totalProgress("web", 5, get({})).applies, false);
   assert.equal(totalProgress("hackernews", 5, get({ "estimated_total:hackernews": "10" })).applies, false);
 });

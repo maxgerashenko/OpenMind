@@ -209,7 +209,11 @@ export function backfillProgress(id, settings, now = Date.now()) {
 // left to right as collected / estimated total. Edit the numbers here, or override one without a
 // deploy by setting D1 settings key `estimated_total:<source id>` to a number. Sources not listed
 // (and without a setting) have no known total, so they show no bar.
-export const ESTIMATED_TOTALS = { empireflippers: 160, businessesforsale: 83 };
+// Numbers from the source analysis doc ("Total for the bar"). Hacker News is not listed: it has date history.
+export const ESTIMATED_TOTALS = {
+  reddit: 3000, podcast: 3000, applereviews: 4000, wordpressreviews: 4000,
+  empireflippers: 21, businessesforsale: 83, microns: 14, buymicrostartups: 10,
+};
 
 export function totalProgress(id, signals, settings) {
   if (supportsHistory(id)) return { applies: false, percent: null, collected: signals, total: null, origin: null };
