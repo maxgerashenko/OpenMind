@@ -46,7 +46,7 @@ class TrustMRRCrawler(BaseCrawler):
     source_type = SourceType.TRUSTMRR
 
     MIN_INTERVAL = 7.0     # seconds between requests: under 10 a minute, the standard key's limit
-    JITTER = 2.0           # plus up to this much random
+    JITTER = 8.0           # plus up to this much random: 7 to 15 s between requests, never faster
     DEFAULT_PAGES = 60     # pages per run (600 startups, about 10 minutes)
     DEFAULT_TOTAL = 14351  # catalogue size at 2026-12-13 (live meta.total); meta.total replaces it after the first answer
 
