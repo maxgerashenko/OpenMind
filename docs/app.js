@@ -356,7 +356,15 @@ function inputState(x) {
 // right, so 5% means only the most recent days are collected and 100% is the full 6 months.
 function backfillBar(x, big) {
   const b = x.backfill;
-  // Sources that cannot go back in history (no date search) have nothing to backfill: no bar at all.
+  // Sources without history but with a countable total fill left to right: collected / estimated total.
+  const t = x.estimated_total;
+  if (!x.supports_history && t && t.applies) {
+    const label = `${num(t.collected)} of about ${num(t.total)} collected`;
+    return h("div", { class: "bkf tot" + (t.percent >= 100 ? " done" : "") + (big ? " wide" : ""), title: label + " (estimated total)" },
+      h("div", { class: "bkt" }, h("i", { style: `width:${t.percent}%` })),
+      h("div", { class: "bkl" }, h("span", {}, label), big ? h("span", {}, t.percent + "%") : null));
+  }
+  // Sources that cannot go back in history and have no known total: no bar at all.
   if (!x.supports_history || !b || !b.applies) return null;
   const label = b.state === "done" ? "6 months collected" : b.state === "not_started" ? "Backfill not started" : `Backfill ${b.percent}% of 6 months`;
   return h("div", { class: "bkf" + (b.state === "done" ? " done" : "") + (big ? " wide" : ""), title: label + (b.covered_back_to && b.state !== "done" ? ", back to " + fmtDate(b.covered_back_to) : "") },
@@ -500,7 +508,7 @@ function Pane() {
     const lr = x.last_run;
     return h("aside", { class: "pane" }, head("Source", x.name), h("p", { class: "sub" }, x.description),
       h("div", { class: "kvs" }, kv("Status", x.enabled ? "Active" : "Not active"), kv("Signals", num(x.signals)), kv("Last crawl", fmtDate(x.last_crawled_at)), kv("Id", x.id)),
-      h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.supports_history ? "Fills from today back to 6 months ago, one week at a time, overnight." : x.has_crawler ? "No history: this source only gives what is there now." : "No crawler exists for this source yet.")),
+      h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.supports_history ? "Fills from today back to 6 months ago, one week at a time, overnight." : x.has_crawler ? (x.estimated_total?.applies ? "No history: this source only gives what is there now. The bar shows collected listings out of the estimated total." : "No history: this source only gives what is there now.") : "No crawler exists for this source yet.")),
       (() => { const f = healthFlags(lr); return f ? h("div", {}, h("h3", {}, "Health, last run"),
         h("div", { class: "kvs" }, kv("Posts returned", num(f.returned)), kv("With dates", f.returned ? f.d + "%" : "–"), kv("With engagement", f.returned ? f.e + "%" : "–")),
         h("p", {}, healthPills(f))) : null; })(),
