@@ -48,7 +48,7 @@ class TrustMRRCrawler(BaseCrawler):
     MIN_INTERVAL = 7.0     # seconds between requests: under 10 a minute, the standard key's limit
     JITTER = 2.0           # plus up to this much random
     DEFAULT_PAGES = 60     # pages per run (600 startups, about 10 minutes)
-    DEFAULT_TOTAL = 14030  # catalogue size at 2026-12-13; meta.total replaces it after the first answer
+    DEFAULT_TOTAL = 14351  # catalogue size at 2026-12-13 (live meta.total); meta.total replaces it after the first answer
 
     def __init__(self, user_agent: str, timeout: float = 20.0, api_key: str = "") -> None:
         super().__init__(user_agent, timeout)

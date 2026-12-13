@@ -43,7 +43,7 @@ _BLOCKED = (" Disabled: the site serves a bot challenge / 403 to automated clien
             "OpenMind does not bypass anti-bot protection.")
 
 TRUSTMRR_DESCRIPTION = (
-    "Verified-revenue startup directory (about 14,000 startups), read through TrustMRR's official API "
+    "Verified-revenue startup directory (about 14,350 startups), read through TrustMRR's official API "
     "with an API key, under its acceptable-use policy: internal research only, never re-published, "
     "a slice of 600 startups per night at under 10 requests a minute."
     + _LISTING
