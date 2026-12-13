@@ -55,7 +55,7 @@ def _since_map(request: CrawlRequest, db: Database) -> dict[str, datetime]:
 # First-time backfill: sources whose search can be limited by date reach back a year, but only
 # one slice per run, so no site sees a year of requests at once.
 BACKFILL_PREFIX = "backfill_from:"
-BACKFILL_DAYS = 365
+BACKFILL_DAYS = 183  # about 6 months
 BACKFILL_SLICE_DAYS = 30
 BACKFILL_SOURCES = {"hackernews"}
 BACKFILL_MIN_GAP = timedelta(hours=3)  # at least this long between two backfill slices of a source
