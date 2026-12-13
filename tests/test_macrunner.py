@@ -136,3 +136,11 @@ def test_claude_code_client_reports_cli_errors(tmp_path):
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     with pytest.raises(RuntimeError, match="Not logged in"):
         asyncio.run(ClaudeCodeLLMClient(binary=str(fake)).complete_json("s", "u"))
+
+
+def test_mac_run_sources_option_parses():
+    from openmind.cli import build_parser
+
+    args = build_parser().parse_args(["mac-run", "--force", "--sources", "trustmrr"])
+    assert args.sources == ["trustmrr"] and args.force
+    assert build_parser().parse_args(["mac-run"]).sources is None
