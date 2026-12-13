@@ -427,7 +427,14 @@ def _tokens(text: str) -> set[str]:
 
 
 _PROMO_TITLE = re.compile(
-    r"^\s*(show|launch)\s+hn\b|\bi\s+(built|made|created|launched)\b|\b(introducing|we(?:'| ha)ve launched)\b",
+    r"^\s*(show|launch)\s+hn\b"
+    r"|\bi\s+(built|made|created|launched|developed|just\s+(built|made|launched|shipped))\b"
+    r"|\b(introducing|we(?:'| ha)ve launched|just\s+launched|now\s+live)\b"
+    r"|\b(validate|validating|roast|rate|review)\s+(my|our)\s+(\w+\s+)?(idea|startup|app|product|landing\s+page|saas|mvp|site|website)\b"
+    r"|\b(feedback|thoughts|opinions?)\s+(wanted|needed|appreciated|welcome|please)\b"
+    r"|\b(looking|seeking|asking)\s+for\s+(early\s+)?(feedback|beta\s+(testers|users)|testers)\b"
+    r"|\b(beta|early\s+access)\s+(testers?|users?)\s+(wanted|needed)\b"
+    r"|\bwould\s+you\s+(use|pay\s+for)\s+(this|my|our)\b",
     re.IGNORECASE,
 )
 _ASK_TITLE = re.compile(r"^\s*ask\s+hn\b|\?", re.IGNORECASE)

@@ -338,6 +338,11 @@ def test_classify_post_is_a_title_check():
     assert classify_post("Launch HN: Acme (YC S24)") == (-1, "promo")
     assert classify_post("How do you handle client invoices?") == (1, "user")
     assert classify_post("Frustrated with manual reporting") == (1, "user")
+    for t in ("Validate my idea: invoicing for vets", "Feedback wanted on my SaaS landing page",
+              "Looking for feedback on our new app", "I just launched a CRM", "Roast my startup",
+              "Would you use this? a tool for plumbers"):
+        assert classify_post(t) == (-1, "promo"), t
+    assert classify_post("Ask HN: how do you validate ideas?") == (1, "user")
     assert classify_post("Quarterly update on the market") == (0, "unclear")
     # a seller who also asks a question is still a seller
     assert classify_post("I built a tool, would you use it?") == (-1, "promo")
