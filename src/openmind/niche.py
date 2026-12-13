@@ -5,9 +5,10 @@ recorded: how many there are, what share is still alive, what share launched rec
 the active ones are. These are extra inputs for custom hypotheses only; the 8 built-in criteria do
 not read them.
 
-Matching is a rough keyword match, not a judgement: a company matches when it shares at least two
-RARE words with the idea (words used by fewer than 5% of companies), the shared rare words are
-distinctive enough together, and at least one of them is in the company's one-liner or tags.
+Matching is a rough text comparison, not a judgement: the idea's text and each company's text
+(one-liner, tags, description) are compared by the words they share, where rare words weigh more
+and long texts are not favoured (cosine similarity over word rarity). A company matches when the
+similarity is at least MIN_SIMILARITY and they share at least two words.
 """
 
 from __future__ import annotations
@@ -20,9 +21,9 @@ from openmind.matching import _words
 from openmind.models import BusinessIdea, PainPoint, RawSignal
 
 COMPANY_INPUT_IDS = ["yc_companies", "yc_survival", "yc_recent", "yc_team_size"]
-RARE_SHARE = 0.05      # a word used by more of the directory than this says little about a niche
-MIN_RARE_WORDS = 2
-MIN_SCORE = 1.45       # sum over shared rare words of idf / log(N); one very rare word scores close to 1
+MATCH_VERSION = "2"    # bump when the matching rule changes: stored idea values are then recomputed
+MIN_SHARED_WORDS = 2
+MIN_SIMILARITY = 0.10  # tuned on the stored ideas: lower lets in off-topic companies, higher misses real ones
 MIN_FOR_RATES = 3      # shares and medians of fewer companies than this are noise, so they are not recorded
 RECENT_YEARS = 3
 DEAD_STATUS = "Inactive"
@@ -58,29 +59,29 @@ class CompanyIndex:
             self.rows.append((c, short, full))
             for w in full:
                 df[w] = df.get(w, 0) + 1
-        self.df = df
         self.n = len(self.rows)
+        self.idf = {w: math.log(self.n / (1 + d)) for w, d in df.items()}
+        self.norms = [math.sqrt(sum(self.idf[w] ** 2 for w in full)) or 1.0 for _, _, full in self.rows]
 
     def __len__(self) -> int:
         return self.n
 
     def match(self, text: str, query: str = "") -> list[tuple[float, RawSignal, list[str]]]:
-        """Companies about the same thing as `text`, best first: (score, company, shared rare words)."""
+        """Companies about the same thing as `text`, best first: (similarity, company, shared words)."""
         if self.n < 2:
             return []
-        words = _words(text) - _words(query)
-        rare = {w for w in words if 0 < self.df.get(w, 0) < max(2.0, self.n * RARE_SHARE)}
-        if len(rare) < MIN_RARE_WORDS:
+        words = {w for w in _words(text) - _words(query) if self.idf.get(w, 0) > 0}
+        if len(words) < MIN_SHARED_WORDS:
             return []
-        scale = math.log(self.n)
+        own = math.sqrt(sum(self.idf[w] ** 2 for w in words))
         out: list[tuple[float, RawSignal, list[str]]] = []
-        for company, short, full in self.rows:
-            shared = rare & full
-            if len(shared) < MIN_RARE_WORDS or not shared & short:
+        for (company, _, full), norm in zip(self.rows, self.norms):
+            shared = words & full
+            if len(shared) < MIN_SHARED_WORDS:
                 continue
-            score = sum(math.log(self.n / (1 + self.df[w])) for w in shared) / scale
-            if score >= MIN_SCORE:
-                out.append((round(score, 2), company, sorted(shared)))
+            similarity = sum(self.idf[w] ** 2 for w in shared) / (own * norm)
+            if similarity >= MIN_SIMILARITY:
+                out.append((round(similarity, 3), company, sorted(shared, key=lambda w: -self.idf[w])))
         out.sort(key=lambda r: (-r[0], r[1].external_id))
         return out
 

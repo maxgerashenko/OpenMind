@@ -75,10 +75,21 @@ def test_without_a_directory_nothing_is_recorded():
     assert compute_company_inputs(IDEA_TEXT, None, now=NOW) == []
 
 
-def test_one_shared_word_or_only_common_words_is_not_a_match():
-    common = [_co(2000 + i, "lawn platform for owners") for i in range(40)]  # "lawn" is now a common word
-    got = _inputs("pricing for lawn owners", common + _filler(200))
+def test_one_shared_word_is_not_a_match():
+    got = _inputs("lawn", LAWN + _filler(200))
     assert got["yc_companies"][0] == 0.0
+
+
+def test_a_long_idea_text_does_not_pull_in_unrelated_companies():
+    # Found on the live data: long idea texts matched 60 companies on average, because every extra
+    # sentence added words that some unrelated company also used.
+    others = [
+        _co(3000 + i, f"alpha{i} beta{i} systems", desc=" ".join(f"word{i}x{j}" for j in range(12)))
+        for i in range(30)
+    ]
+    padding = " ".join(f"alpha{i} beta{i}" for i in range(30))  # two words of each unrelated company
+    got = _inputs(IDEA_TEXT + " " + padding, LAWN + others + _filler(200))
+    assert got["yc_companies"][0] == 4.0
 
 
 def test_query_words_do_not_count():
@@ -194,3 +205,29 @@ def test_pipeline_records_company_inputs_for_new_ideas(tmp_path):
     assert ideas
     got = {r["input_id"]: r["value_num"] for r in db.get_idea_inputs(ideas[0].id)}
     assert got["yc_companies"] >= 1  # wiring only; the matching itself is tested above
+
+
+def test_backfill_recomputes_ideas_when_the_matching_rule_changed(tmp_path):
+    from openmind.models import DiscoveryRun
+    from openmind.niche import MATCH_VERSION
+    db = Database(tmp_path / "t.db")
+    run = DiscoveryRun(query="apps", sources=[SourceType.Y_COMBINATOR], preset_id="bootstrapped_micro_saas")
+    db.save_run(run)
+    companies = LAWN + _filler(200)
+    for c in companies:
+        c.run_id = run.id
+    db.save_signals(run.id, companies)
+    idea, pp = _idea_and_pp(run.id)
+    db.save_pain_points(run.id, [pp])
+    db.save_ideas(run.id, [idea])
+    db.backfill_company_inputs()
+    # values written by an older rule, including one the new rule would not record
+    with db._connect() as conn:
+        conn.execute("UPDATE idea_inputs SET value_num = 999 WHERE input_id = 'yc_companies'")
+        conn.execute("INSERT OR REPLACE INTO idea_inputs (idea_id, run_id, input_id, value_num, value_text) VALUES ('idea_1', ?, 'yc_team_size', 999, 'old')", (run.id,))
+    db.set_setting("yc_inputs_version", "1")
+    assert db.backfill_company_inputs()["ideas"] == 1
+    got = {r["input_id"]: r["value_num"] for r in db.get_idea_inputs("idea_1")}
+    assert got["yc_companies"] == 4.0 and got.get("yc_team_size") != 999
+    assert db.get_setting("yc_inputs_version") == MATCH_VERSION
+    assert db.backfill_company_inputs()["ideas"] == 0
