@@ -6,7 +6,7 @@
 export const RUNNER_SETTING_KEYS = ["crawl_request", "mac_runner", "mac_heartbeat", "mac_last_nightly"];
 // Per-source crawl state (last crawl time, backfill position and pace). The Mac crawls in a temporary
 // database, so it reads these from /config and writes them back here after each run.
-export const CRAWL_STATE_PREFIXES = ["last_crawl:", "backfill_to:", "backfill_at:", "backfill_slow:", "fetched_history:"];
+export const CRAWL_STATE_PREFIXES = ["last_crawl:", "backfill_to:", "backfill_at:", "backfill_slow:", "fetched_history:", "page_cursor:"];
 export const isRunnerSettingKey = k => RUNNER_SETTING_KEYS.includes(k)
   || CRAWL_STATE_PREFIXES.some(p => k.startsWith(p) && /^[a-z0-9_]{1,40}$/.test(k.slice(p.length)));
 // Tables a crawl writes. Rows may only belong to the run named in the request.

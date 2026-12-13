@@ -152,7 +152,9 @@ async def crawl_sources_with_report(
         report.append(
             {"source_id": source.value, "status": status, "signal_count": n, "error": "; ".join(errors)[:500],
              # health flags, measured on what the source returned before any filtering
-             "returned": n, "dated": dated.get(source.value, 0), "engaged": engaged.get(source.value, 0)}
+             "returned": n, "dated": dated.get(source.value, 0), "engaged": engaged.get(source.value, 0),
+             # where a paged source should start next time (None for sources without a page cursor)
+             "next_cursor": getattr(crawler, "next_cursor", None)}
         )
     return signals, report
 

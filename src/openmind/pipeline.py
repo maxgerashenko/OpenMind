@@ -68,6 +68,7 @@ def _drop_already_seen(
 
 
 LAST_CRAWL_PREFIX = "last_crawl:"
+PAGE_CURSOR_PREFIX = "page_cursor:"  # next start page of a paged source (TrustMRR), shared by every run
 
 
 def _since_map(request: CrawlRequest, db: Database) -> dict[str, datetime]:
@@ -270,6 +271,10 @@ async def run_discovery_pipeline(
         if waiting:
             request = request.model_copy(update={"sources": [x for x in request.sources if x.value not in waiting]})
         extra = {k: {"since": v.isoformat()} for k, v in since.items()}
+        for src in request.sources:
+            cursor = db.get_setting(PAGE_CURSOR_PREFIX + src.value)
+            if cursor and cursor.isdigit() and not request.full_crawl:
+                extra[src.value] = {**extra.get(src.value, {}), "cursor": int(cursor)}
         for k, (a, b) in windows.items():
             extra[k] = {"since": a.isoformat(), "until": b.isoformat()}
         request = request.model_copy(update={
@@ -325,6 +330,8 @@ async def run_discovery_pipeline(
                 continue
             if r.get("status") == "failed":
                 continue
+            if r.get("next_cursor"):
+                db.set_setting(PAGE_CURSOR_PREFIX + sid, str(r["next_cursor"]))
             if _slow_level(db, sid) > 0:
                 db.set_setting(BACKFILL_SLOW_PREFIX + sid, str(_slow_level(db, sid) - 1))  # recovered a step
             if sid in windows and windows[sid][0] > started_at - timedelta(days=BACKFILL_DAYS):

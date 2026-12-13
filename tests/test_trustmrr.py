@@ -115,3 +115,63 @@ def test_start_page_moves_on_within_a_day():
     a = c._start_page(10, 14030, date(2026, 12, 13), hour=9)
     b = c._start_page(10, 14030, date(2026, 12, 13), hour=12)
     assert a != b and (b - a) % 1403 == 30
+
+
+def test_cursor_continues_and_next_cursor_skips_two_to_ten_pages():
+    pages = []
+
+    def handler(req):
+        pages.append(int(req.url.params["page"]))
+        return httpx.Response(200, json={"data": [_row(pages[-1])], "meta": {"total": 14000, "hasMore": True}})
+
+    c = _crawler()
+    asyncio.run(_run(c, handler, pages_per_run=3, start_page=None, cursor=50))
+    assert pages == [50, 51, 52]
+    assert 52 + 2 + 1 <= c.next_cursor <= 52 + 10 + 1  # last read 52, next unread 53, plus a 2 to 10 page gap
+
+
+def test_next_cursor_wraps_at_end_of_directory():
+    def handler(req):
+        return httpx.Response(200, json={"data": [_row(1)], "meta": {"total": 20, "hasMore": False}})
+
+    c = _crawler()
+    asyncio.run(_run(c, handler, pages_per_run=2, cursor=2))
+    assert 1 <= c.next_cursor <= 10
+
+
+def test_no_cursor_when_nothing_was_read():
+    c = _crawler()
+    asyncio.run(_run(c, lambda r: httpx.Response(429, text="x")))
+    assert c.next_cursor is None
+
+
+def test_report_carries_next_cursor_for_the_pipeline():
+    from openmind.discovery import crawl_sources_with_report
+    from openmind.models import CrawlRequest
+
+    def handler(req):
+        return httpx.Response(200, json={"data": [_row(1)], "meta": {"total": 14000, "hasMore": True}})
+
+    crawler = _crawler()
+
+    async def go():
+        import httpx as hx
+        real = hx.AsyncClient
+        # PoliteClient subclasses AsyncClient; route it through the mock transport
+        from openmind.discovery import base
+        orig = base.PoliteClient.__init__
+
+        def init(self, *a, **kw):
+            kw["transport"] = httpx.MockTransport(handler)
+            orig(self, *a, **kw)
+
+        base.PoliteClient.__init__ = init
+        try:
+            req = CrawlRequest(query="qq", sources=[SourceType.TRUSTMRR],
+                               source_config={"trustmrr": {"pages_per_run": 1, "cursor": 7}})
+            return await crawl_sources_with_report(req, "ua", crawlers={SourceType.TRUSTMRR: crawler}, request_delay=0)
+        finally:
+            base.PoliteClient.__init__ = orig
+
+    _, report = asyncio.run(go())
+    assert report[0]["next_cursor"] and 10 <= report[0]["next_cursor"] <= 18
