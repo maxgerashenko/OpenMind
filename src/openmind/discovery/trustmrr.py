@@ -139,6 +139,7 @@ class TrustMRRCrawler(BaseCrawler):
             pages = max(1, min(200, int(config.get("pages_per_run") or self.DEFAULT_PAGES)))
         except (TypeError, ValueError):
             pages = self.DEFAULT_PAGES
+        excluded = {str(c).strip().lower() for c in config.get("exclude_categories") or []}
         params_extra = {}
         if config.get("on_sale_only"):
             params_extra["onSale"] = "true"
@@ -180,6 +181,8 @@ class TrustMRRCrawler(BaseCrawler):
             rows = body.get("data") if isinstance(body, dict) else None
             meta = (body.get("meta") if isinstance(body, dict) else None) or {}
             for row in rows or []:
+                if excluded and str(row.get("category") or "").lower() in excluded:
+                    continue  # categories Max does not want: dropped before anything is stored
                 sig = self.to_signal(row, query) if isinstance(row, dict) else None
                 if sig and sig.external_id not in seen:
                     seen.add(sig.external_id)
