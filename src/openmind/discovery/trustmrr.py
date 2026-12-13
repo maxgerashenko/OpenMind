@@ -8,8 +8,8 @@ internal analysis, and internal tools". So this crawler:
   with the owner's API key (10 startups a page, no per-startup detail calls);
 * stays under the documented limit (10 requests a minute for a standard key): at least
   MIN_INTERVAL seconds between requests, plus the API's own X-RateLimit headers are honoured;
-* takes only a slice of the catalogue per run (`pages_per_run`, default 60 pages = 600 startups),
-  rotating by date, so the whole directory is read over weeks, not in one night;
+* takes only a small slice per run (`pages_per_run`, default 10 pages = 100 startups), and the seed
+  row limits it to startups listed for sale (`on_sale_only`), rotating by date;
 * stops at the first 401/403/429 and reports it (never retries around a block);
 * keeps the data internal: it is stored as listing signals (never used for pain-point
   extraction) and is not part of the public CSV export.
@@ -47,8 +47,8 @@ class TrustMRRCrawler(BaseCrawler):
 
     MIN_INTERVAL = 7.0     # seconds between requests: under 10 a minute, the standard key's limit
     JITTER = 8.0           # plus up to this much random: 7 to 15 s between requests, never faster
-    DEFAULT_PAGES = 60     # pages per run (600 startups, about 10 minutes)
-    DEFAULT_TOTAL = 14351  # catalogue size at 2026-12-13 (live meta.total); meta.total replaces it after the first answer
+    DEFAULT_PAGES = 10     # pages per run (100 startups, under 3 minutes): small volume until TrustMRR confirms
+    DEFAULT_TOTAL = 3000   # catalogue size at 2026-12-13 (live meta.total); meta.total replaces it after the first answer
 
     def __init__(self, user_agent: str, timeout: float = 20.0, api_key: str = "") -> None:
         super().__init__(user_agent, timeout)

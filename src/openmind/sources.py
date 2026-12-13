@@ -43,12 +43,12 @@ _BLOCKED = (" Disabled: the site serves a bot challenge / 403 to automated clien
             "OpenMind does not bypass anti-bot protection.")
 
 TRUSTMRR_DESCRIPTION = (
-    "Verified-revenue startup directory (about 14,350 startups), read through TrustMRR's official API "
-    "with an API key, under its acceptable-use policy: internal research only, never re-published, "
-    "a slice of 600 startups per night at under 10 requests a minute."
+    "Startups listed for sale on TrustMRR (about 3,000 of 14,350), read through TrustMRR's official API "
+    "with an API key, under its acceptable-use policy: small volume, internal market signal only, never "
+    "re-published, 100 startups a night at under 9 requests a minute."
     + _LISTING
 )
-TRUSTMRR_CONFIG = json.dumps({"pages_per_run": 60, "on_sale_only": False})
+TRUSTMRR_CONFIG = json.dumps({"pages_per_run": 10, "on_sale_only": True})
 
 # Marketplace and founder-content sources added after probing each site's robots.txt and page
 # (2026-12-10). Enabled = a crawler exists and was verified against the live page.
