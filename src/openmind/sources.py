@@ -48,7 +48,8 @@ TRUSTMRR_DESCRIPTION = (
     "re-published, 100 startups a night at under 9 requests a minute."
     + _LISTING
 )
-TRUSTMRR_CONFIG = json.dumps({"pages_per_run": 10, "on_sale_only": True})
+TRUSTMRR_EXCLUDED = ["crypto-web3", "content-creation", "fintech", "iot-hardware", "no-code"]
+TRUSTMRR_CONFIG = json.dumps({"pages_per_run": 10, "on_sale_only": True, "exclude_categories": TRUSTMRR_EXCLUDED})
 
 # Marketplace and founder-content sources added after probing each site's robots.txt and page
 # (2026-12-10). Enabled = a crawler exists and was verified against the live page.
