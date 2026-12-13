@@ -32,6 +32,7 @@ from openmind.agents.analyzer import (
 )
 from openmind.criteria import ANALYTICAL_CRITERIA
 from openmind.models import PainPoint, RawSignal, SignalKind
+from openmind.niche import COMPANY_INPUT_IDS, compute_company_signal_inputs
 
 DATASET_ID = "signals"
 
@@ -53,6 +54,9 @@ class InputDef(BaseModel):
     per_idea: bool = True
     note: str = ""
 
+
+_YC_NOTE = ("A rough keyword match, not a judgement. Y Combinator leans toward venture-funded B2B companies. "
+            "No built-in hypothesis reads it; use it in a custom hypothesis.")
 
 INPUTS: list[InputDef] = [
     InputDef(
@@ -129,6 +133,34 @@ INPUTS: list[InputDef] = [
              "text. Market context: reviews are not linked to ideas, so no hypothesis reads it yet. "
              "Only apps with at least one kept low-star review are covered.",
     ),
+    InputDef(
+        id="yc_companies", label="Funded companies in niche", unit="companies",
+        description="How many Y Combinator companies work on the same thing as the idea. "
+                    "None means unproven or overlooked; many means validated but crowded.",
+        read_from="Y Combinator company directory, matched to the idea by shared rare words",
+        note=_YC_NOTE,
+    ),
+    InputDef(
+        id="yc_survival", label="Niche survival rate", unit="% still alive",
+        description="Share of the matching Y Combinator companies that are still active, acquired or public "
+                    "(not inactive). The whole directory is at about 82%.",
+        read_from="company status in the Y Combinator directory",
+        note="Recorded only when at least 3 companies match. " + _YC_NOTE,
+    ),
+    InputDef(
+        id="yc_recent", label="Niche momentum", unit="% launched in 3 years",
+        description="Share of the matching Y Combinator companies launched in the last three years. "
+                    "High means founders and investors are moving into the niche now.",
+        read_from="company launch date in the Y Combinator directory",
+        note="Recorded only when at least 3 companies match. " + _YC_NOTE,
+    ),
+    InputDef(
+        id="yc_team_size", label="Niche team size", unit="people (median)",
+        description="Median team size of the matching companies that are still active. "
+                    "Small teams suggest one person can build it; large teams suggest it needs funding.",
+        read_from="team size in the Y Combinator directory",
+        note="Recorded only when at least 3 companies match. " + _YC_NOTE,
+    ),
 ]
 INPUTS_BY_ID: dict[str, InputDef] = {i.id: i for i in INPUTS}
 
@@ -151,8 +183,8 @@ SOURCE_PROVIDES: dict[str, list[str]] = {
     "buymicrostartups": ["revenue", "capital"],
     "appacquire": ["revenue", "capital"],
     "trustmrr": ["revenue", "capital"],
-    # Directories (what founders are building): stored raw; no input reads them yet.
-    "ycombinator": [],
+    # Directories (what founders are building). Build in Public is stored raw; no input reads it yet.
+    "ycombinator": COMPANY_INPUT_IDS,
     "buildinpublic": [],
 }
 
@@ -523,6 +555,8 @@ def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, st
     text = f"{signal.title} {signal.body}"
     out: list[tuple[str, float | None, str]] = []
 
+    if kind == SignalKind.COMPANY:
+        return [row for row in compute_company_signal_inputs(signal) if row[0] in provides]
     if kind == SignalKind.LISTING:
         revenue = _listing_revenue(signal.metadata)
         if revenue and "revenue" in provides:

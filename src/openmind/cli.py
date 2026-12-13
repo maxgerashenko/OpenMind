@@ -272,6 +272,10 @@ def main(argv: list[str] | None = None) -> int:
             f"Backfilled {done['runs']} run(s): {done['signal_inputs']} signal inputs, "
             f"{done['idea_inputs']} idea inputs ({db.backend})."
         )
+        yc = db.backfill_company_inputs()
+        print(
+            f"Y Combinator inputs: filled {yc['ideas']} idea(s) and {yc['company_signals']} company record(s)."
+        )
         links = db.backfill_matches()
         print(
             f"Linked {links['ideas']} idea(s) in {links['runs']} run(s) to real apps: "

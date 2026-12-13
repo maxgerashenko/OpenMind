@@ -110,7 +110,7 @@ test("GET /api/flow returns the whole canvas graph", async () => {
   assert.deepEqual([hn.last_run.returned, hn.last_run.dated, hn.last_run.engaged], [40, 30, 10]);
   assert.equal(body.sources.find(s => s.id === "flippa").last_run.returned, null); // run made before the flags
   assert.equal(body.dataset.signals, 2);
-  assert.equal(body.inputs.length, 12);
+  assert.equal(body.inputs.length, 16);
   const reviews = body.inputs.find(i => i.id === "reviews");
   assert.deepEqual([reviews.status, reviews.enabled, reviews.signals_with_value], ["collected", true, 0]);
   assert.deepEqual(reviews.provided_by, ["applereviews", "wordpressreviews"]);

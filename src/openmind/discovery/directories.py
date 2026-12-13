@@ -41,6 +41,10 @@ class YCombinatorCrawler(BaseCrawler):
     DATA_URL = "https://raw.githubusercontent.com/yc-oss/api/main/companies/all.json"
     OVERLAP_DAYS = 14
 
+    def __init__(self, user_agent: str, timeout: float = 20.0) -> None:
+        super().__init__(user_agent, timeout)
+        self.directory: list[RawSignal] = []
+
     def parse_companies(self, data: object, query: str, newer_than: datetime | None = None) -> list[RawSignal]:
         out: list[RawSignal] = []
         seen: set[str] = set()
@@ -109,6 +113,11 @@ class YCombinatorCrawler(BaseCrawler):
         if since:
             since = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
             newer_than = since - timedelta(days=self.OVERLAP_DAYS)
+        # The whole directory stays in memory for this run: the pipeline matches new ideas against
+        # it (funded companies in the idea's niche) even when only recent launches are returned.
+        self.directory = self.parse_companies(data, query)
+        if newer_than is None:
+            return list(self.directory)
         return self.parse_companies(data, query, newer_than)
 
 

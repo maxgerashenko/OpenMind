@@ -9,7 +9,8 @@ from openmind.agents.analyzer import (
     synthesize_and_evaluate_ideas,
 )
 from openmind.config import Settings, get_settings
-from openmind.discovery import crawl_sources_with_report
+from openmind.discovery import build_crawlers, crawl_sources_with_report
+from openmind.niche import CompanyIndex
 from openmind.discovery.base import BaseCrawler
 from openmind.flow import classify_post
 from openmind.llm import LLMClient, build_llm_client
@@ -294,6 +295,12 @@ async def run_discovery_pipeline(
         })
         # While backfilling, the cutoff for the generic filter is the slice start.
         since = {**since, **{k: a for k, (a, _) in windows.items()}}
+        if crawlers is None:
+            crawlers = build_crawlers(
+                user_agent=cfg.user_agent, timeout=cfg.request_timeout,
+                reddit_client_id=cfg.reddit_client_id, reddit_client_secret=cfg.reddit_client_secret,
+                reddit_user_agent=cfg.reddit_user_agent, trustmrr_api_key=cfg.trustmrr_api_key,
+            )
         signals, source_report = await crawl_sources_with_report(
             request=request,
             user_agent=cfg.user_agent,
@@ -391,7 +398,13 @@ async def run_discovery_pipeline(
         for idea in ideas:
             idea.run_id = run.id
         db.save_ideas(run.id, ideas)
-        db.save_idea_inputs(run.id, ideas, pain_points, pain_signals)
+        # Funded companies in each idea's niche: from the Y Combinator directory read in this run,
+        # else from the companies already stored (empty on a machine that keeps no history).
+        companies = None
+        if ideas:
+            directory = getattr(crawlers.get(SourceType.Y_COMBINATOR), "directory", None)
+            companies = CompanyIndex(directory) if directory else db.company_index()
+        db.save_idea_inputs(run.id, ideas, pain_points, pain_signals, companies=companies, query=request.query)
         # Link each idea to real apps (launch posts it came from, matching for-sale listings).
         listings = [s for s in signals if s.metadata.get("signal_kind") == SignalKind.LISTING]
         promos = [s for s in signals if s.metadata.get("signal_kind") == SignalKind.PROMO]

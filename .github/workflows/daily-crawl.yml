@@ -12,6 +12,10 @@ on:
       query:
         description: "Crawl query (defaults to the crawl_query stored in the database)"
         required: false
+      backfill_only:
+        description: "Only fill in missing input values for stored data; do not crawl"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -63,4 +67,5 @@ jobs:
       - name: Compute inputs for runs saved before the Canvas flow tables (no-op once done)
         run: uv run openmind backfill-inputs
       - name: Crawl and save to D1
+        if: ${{ !inputs.backfill_only }}
         run: uv run openmind crawl ${CRAWL_QUERY:+"$CRAWL_QUERY"}
