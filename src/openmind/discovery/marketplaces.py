@@ -113,51 +113,57 @@ class EmpireFlippersCrawler(ListingCrawler):
     api_url = "https://api.empireflippers.com/api/v1/listings/list"
     API_PAGE_SIZE = 100
 
+    # The API lists every business type (Amazon FBA, ecommerce, content sites...; 160 in all, only 4
+    # tagged "Application"). Keep the software-like ones: apps and subscription businesses.
+    KEEP_MONETIZATIONS = ("application", "subscription", "saas", "software")
+
     @staticmethod
-    def _names(value: object) -> str:
-        items = value if isinstance(value, list) else [value]
-        return ", ".join(
-            str(i.get("name") or i.get("title") or "") if isinstance(i, dict) else str(i) for i in items if i
-        )
+    def _names(value: object, key: str) -> list[str]:
+        """['Home', ...] from the API's [{'niche': 'Home', ...}, ...] (plain strings also accepted)."""
+        out = []
+        for item in value if isinstance(value, list) else []:
+            name = item.get(key) if isinstance(item, dict) else item
+            if name:
+                out.append(str(name))
+        return out
 
     def parse_api(self, data: object, query: str) -> list[RawSignal]:
-        """Listings from the API JSON: keeps application businesses, tolerates missing fields."""
+        """Software-like, still-for-sale listings from the API JSON. Numbers arrive as strings."""
         body = data.get("data", data) if isinstance(data, dict) else {}
         rows = body.get("listings", []) if isinstance(body, dict) else []
         out: list[RawSignal] = []
         for row in rows:
-            if not isinstance(row, dict) or str(row.get("listing_status", "For Sale")).lower() not in ("for sale", "new"):
+            if not isinstance(row, dict) or str(row.get("listing_status", "")).lower() != "for sale":
                 continue
-            monetization = self._names(row.get("monetizations") or row.get("monetization"))
-            if "application" not in monetization.lower() and "app" not in str(row.get("listing_type", "")).lower():
+            monetizations = self._names(row.get("monetizations"), "monetization")
+            if not any(k in m.lower() for m in monetizations for k in self.KEEP_MONETIZATIONS):
                 continue
             number = row.get("listing_number") or row.get("id")
             if not number:
                 continue
 
-            def num(*keys: str) -> float | None:
-                for k in keys:
-                    v = row.get(k)
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        return float(v)
-                return None
+            def num(key: str) -> float | None:
+                try:
+                    return float(row[key])
+                except (KeyError, TypeError, ValueError):
+                    return None
 
-            niche = self._names(row.get("niches") or row.get("niche"))
-            monthly_revenue = num("average_monthly_gross_revenue")
+            niche = ", ".join(self._names(row.get("niches"), "niche"))
+            mult = row.get("annual_listing_multiple")
             out.append(
                 _listing(
                     self.source_type,
                     urljoin(self.page_url, f"/listing/{number}/"),
-                    f"Empire Flippers #{number}: {niche} app business",
-                    str(row.get("summary") or row.get("description") or niche),
+                    f"Empire Flippers #{number}: {niche} {' / '.join(monetizations).lower()} business",
+                    str(row.get("summary") or row.get("public_title") or niche),
                     query,
                     niche=niche or None,
-                    monetization=monetization or None,
-                    asking_price=num("listing_price", "asking_price"),
-                    net_profit=num("average_monthly_net_profit"),
-                    monthly_revenue=monthly_revenue,
-                    ttm_revenue=num("ttm_revenue") or (monthly_revenue * 12 if monthly_revenue else None),
-                    multiple=f"{row['multiple']}x" if isinstance(row.get("multiple"), (int, float)) else None,
+                    monetization=", ".join(monetizations) or None,
+                    asking_price=num("listing_price"),
+                    net_profit=num("average_annual_net_profit"),
+                    monthly_revenue=num("average_monthly_gross_revenue"),
+                    ttm_revenue=num("average_annual_gross_revenue"),
+                    multiple=f"{mult}x" if mult else None,
                 )
             )
         return out
@@ -184,7 +190,7 @@ class EmpireFlippersCrawler(ListingCrawler):
             out.extend(fresh)
             pages = (body.get("data") or {}).get("pages") if isinstance(body, dict) else None
             raw_rows = ((body.get("data") or body) if isinstance(body, dict) else {}).get("listings") or []
-            if not raw_rows or (isinstance(pages, int) and page >= pages) or len(raw_rows) < self.API_PAGE_SIZE:
+            if not raw_rows or (isinstance(pages, int) and page >= pages):
                 break
         if out:
             return out[: self.MAX_LISTINGS]

@@ -135,20 +135,23 @@ def test_bms_uses_embedded_json_numbers():
 
 def test_empire_flippers_api_paginates_and_falls_back():
     def row(i, mon="Application"):
-        return {"listing_number": i, "listing_status": "For Sale", "niches": ["Education"], "monetizations": [mon],
-                "listing_price": 100000 + i, "average_monthly_net_profit": 5000, "average_monthly_gross_revenue": 9000,
-                "multiple": 3.1, "summary": "an app"}
+        # Real API shape: numbers are strings, monetizations/niches are lists of dicts.
+        return {"listing_number": str(i), "listing_status": "For Sale", "niches": [{"niche": "Education"}],
+                "monetizations": [{"monetization": mon}], "listing_price": "100000",
+                "average_annual_net_profit": "60000", "average_monthly_gross_revenue": "9000",
+                "average_annual_gross_revenue": "108000", "annual_listing_multiple": "3.1", "summary": "an app"}
 
     def handler(req):
         if req.url.host == "api.empireflippers.com":
             page = int(req.url.params["page"])
-            rows = [row(i + 100 * page) for i in range(100)] if page == 1 else [row(900), row(901, "Ads")]
-            return httpx.Response(200, json={"data": {"listings": rows, "pages": 2}})
+            rows = [row(1), row(2, "Amazon FBA")] if page == 1 else [row(3, "Subscription")]
+            return httpx.Response(200, json={"data": {"listings": rows, "pages": 2, "page": page}})
         return httpx.Response(200, text=EF_HTML)
 
     out = asyncio.run(_run(EmpireFlippersCrawler("ua"), handler))
-    assert len(out) == 101  # the non-application listing is dropped
-    assert out[0].metadata["ttm_revenue"] == 108000.0 and out[0].metadata["multiple"] == "3.1x"
+    assert [s.metadata["niche"] for s in out] == ["Education", "Education"]  # Amazon FBA dropped
+    m = out[0].metadata
+    assert m["ttm_revenue"] == 108000.0 and m["asking_price"] == 100000.0 and m["multiple"] == "3.1x"
 
     def broken(req):
         if req.url.host == "api.empireflippers.com":
