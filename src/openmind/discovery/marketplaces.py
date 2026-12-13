@@ -115,7 +115,7 @@ class EmpireFlippersCrawler(ListingCrawler):
 
     # The API lists every business type (Amazon FBA, ecommerce, content sites...; 160 in all, only 4
     # tagged "Application"). Keep the software-like ones: apps and subscription businesses.
-    KEEP_MONETIZATIONS = ("application", "subscription", "saas", "software")
+    KEEP_MONETIZATIONS = ("application", "subscription", "saas", "software", "digital product")
 
     @staticmethod
     def _names(value: object, key: str) -> list[str]:
