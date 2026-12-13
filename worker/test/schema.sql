@@ -162,7 +162,7 @@ INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, or
 INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at) VALUES ('dataset', 'signals', 'input', 'threads', 1, 'seed', '2026-12-10T13:00:00+00:00');
 INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at) VALUES ('dataset', 'signals', 'input', 'revenue', 1, 'seed', '2026-12-10T13:00:00+00:00');
 INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at) VALUES ('dataset', 'signals', 'input', 'capital', 1, 'seed', '2026-12-10T13:00:00+00:00');
-INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at) VALUES ('dataset', 'signals', 'input', 'reviews', 0, 'seed', '2026-12-10T13:00:00+00:00');
+INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at) VALUES ('dataset', 'signals', 'input', 'reviews', 1, 'seed', '2026-12-10T13:00:00+00:00');
 INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at) VALUES ('input', 'pain_words', 'hypothesis', 'pain_urgency', 1, 'seed', '2026-12-10T13:00:00+00:00');
 INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at) VALUES ('input', 'upvotes', 'hypothesis', 'pain_urgency', 1, 'seed', '2026-12-10T13:00:00+00:00');
 INSERT OR IGNORE INTO flow_edges (from_type, from_id, to_type, to_id, active, origin, updated_at) VALUES ('input', 'comments', 'hypothesis', 'pain_urgency', 1, 'seed', '2026-12-10T13:00:00+00:00');

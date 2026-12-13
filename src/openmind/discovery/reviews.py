@@ -7,13 +7,19 @@ Two sources, both public, official, read-only endpoints (no login, no scraping a
 
 Reviews are real user voice, so they stay ordinary pain signals (no signal_kind) and feed
 pain-point extraction. Only low-star reviews (default 1-3 stars) are kept: praise is not pain.
-The star rating, app/plugin name and review title are saved in metadata. The `reviews` count
-fields of the app (rating count) are kept as context only.
+The star rating of each review, the app/plugin name and the review title are saved in metadata.
+The app's own average stars and rating count (Apple: averageUserRating / userRatingCount; WordPress:
+rating percent / num_ratings) are saved too, and feed the `reviews` input (see flow.py).
+
+Volume: `max_reviews` (default 300) replaces the small per-run `limit`; `reviews_per_app` caps one
+app so a single popular app cannot fill the run. Requests are spaced by the PoliteClient (random
+delay per host); a failing app or page is skipped and reported, never retried in a loop.
 
 Config (per-source row in the `sources` table, `config_json`):
   apple:     {"search_terms": [...], "app_ids": [...], "country": "us", "max_stars": 3,
-              "apps_per_term": 3}
-  wordpress: {"search_terms": [...], "plugin_slugs": [...], "max_stars": 3, "plugins_per_term": 3}
+              "apps_per_term": 8, "review_pages": 3, "reviews_per_app": 25, "max_reviews": 300}
+  wordpress: {"search_terms": [...], "plugin_slugs": [...], "max_stars": 3, "plugins_per_term": 8,
+              "search_pages": 1, "review_pages": 3, "reviews_per_app": 25, "max_reviews": 300}
 With no search_terms the crawl query is used.
 """
 
@@ -32,7 +38,9 @@ from openmind.models import RawSignal, SourceType
 logger = logging.getLogger(__name__)
 
 APPLE_SEARCH_URL = "https://itunes.apple.com/search"
-APPLE_REVIEWS_URL = "https://itunes.apple.com/{country}/rss/customerreviews/id={app_id}/sortBy=mostRecent/json"
+APPLE_LOOKUP_URL = "https://itunes.apple.com/lookup"
+# Apple serves 50 reviews a page, up to 10 pages; page 1 needs no page segment.
+APPLE_REVIEWS_URL = "https://itunes.apple.com/{country}/rss/customerreviews/page={page}/id={app_id}/sortBy=mostRecent/json"
 WP_SEARCH_URL = "https://api.wordpress.org/plugins/info/1.2/"
 WP_REVIEWS_URL = "https://wordpress.org/support/plugin/{slug}/reviews/feed/"
 WP_REVIEWS_PAGE_URL = "https://wordpress.org/support/plugin/{slug}/reviews/"
@@ -51,6 +59,12 @@ def _int(value: object, default: int) -> int:
         return max(1, int(value))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return default
+
+
+def _caps(config: dict, limit: int) -> tuple[int, int, int]:
+    """(total review cap, per-app cap, pages per app). `max_reviews` overrides the small run limit."""
+    total = _int(config.get("max_reviews"), max(limit, 300))
+    return total, _int(config.get("reviews_per_app"), 25), min(_int(config.get("review_pages"), 3), 10)
 
 
 def _label(node: object) -> str:
@@ -78,11 +92,10 @@ class AppleReviewsCrawler(BaseCrawler):
         assert isinstance(config, dict)
         country = str(config.get("country") or "us").lower()[:2]
         max_stars = _int(config.get("max_stars"), _DEFAULT_MAX_STARS)
-        per_term = _int(config.get("apps_per_term"), 3)
+        per_term = _int(config.get("apps_per_term"), 8)
+        total_cap, per_app_cap, pages = _caps(config, limit)
 
         apps: dict[str, dict] = {}
-        for app_id in config.get("app_ids") or []:
-            apps[str(app_id)] = {"trackId": app_id}
         for term in _terms(config, query):
             try:
                 resp = await client.get(
@@ -98,36 +111,57 @@ class AppleReviewsCrawler(BaseCrawler):
             except Exception as exc:
                 logger.warning("Apple app search failed for %r: %s", term, exc)
                 self.note_error(exc)
-
-        signals: list[RawSignal] = []
-        seen: set[str] = set()
-        per_app_cap = max(1, -(-limit // max(1, len(apps))))  # spread the limit across apps
-        for app_id, app in apps.items():
-            if len(signals) >= limit:
-                break
+        listed = [str(a) for a in config.get("app_ids") or [] if str(a) not in apps]
+        if listed:  # listed ids carry no rating yet: the lookup endpoint gives name, average and count
+            found: dict[str, dict] = {}
             try:
                 resp = await client.get(
-                    APPLE_REVIEWS_URL.format(country=country, app_id=app_id),
+                    APPLE_LOOKUP_URL,
+                    params={"id": ",".join(listed), "country": country},
                     headers=self._headers(),
                     timeout=self.timeout,
                 )
                 resp.raise_for_status()
-                entries = (resp.json().get("feed") or {}).get("entry") or []
+                found = {str(a["trackId"]): a for a in resp.json().get("results", []) if a.get("trackId")}
             except Exception as exc:
-                logger.warning("Apple reviews failed for app %s: %s", app_id, exc)
+                logger.warning("Apple app lookup failed: %s", exc)
                 self.note_error(exc)
-                continue
-            if isinstance(entries, dict):  # a single entry comes back as an object
-                entries = [entries]
+            for app_id in listed:
+                apps[app_id] = found.get(app_id, {"trackId": app_id})
+
+        signals: list[RawSignal] = []
+        seen: set[str] = set()
+        for app_id, app in apps.items():
+            if len(signals) >= total_cap:
+                break
             taken = 0
-            for entry in entries:
-                sig = self._entry_to_signal(entry, app_id, app, query, max_stars)
-                if sig is None or sig.external_id in seen:
-                    continue
-                seen.add(sig.external_id)
-                signals.append(sig)
-                taken += 1
-                if taken >= per_app_cap or len(signals) >= limit:
+            for page in range(1, pages + 1):
+                try:
+                    resp = await client.get(
+                        APPLE_REVIEWS_URL.format(country=country, app_id=app_id, page=page),
+                        headers=self._headers(),
+                        timeout=self.timeout,
+                    )
+                    resp.raise_for_status()
+                    entries = (resp.json().get("feed") or {}).get("entry") or []
+                except Exception as exc:
+                    logger.warning("Apple reviews failed for app %s page %d: %s", app_id, page, exc)
+                    self.note_error(exc)
+                    break
+                if isinstance(entries, dict):  # a single entry comes back as an object
+                    entries = [entries]
+                if not entries:
+                    break
+                for entry in entries:
+                    sig = self._entry_to_signal(entry, app_id, app, query, max_stars)
+                    if sig is None or sig.external_id in seen:
+                        continue
+                    seen.add(sig.external_id)
+                    signals.append(sig)
+                    taken += 1
+                    if taken >= per_app_cap or len(signals) >= total_cap:
+                        break
+                if taken >= per_app_cap or len(signals) >= total_cap:
                     break
         return signals
 
@@ -170,6 +204,15 @@ class AppleReviewsCrawler(BaseCrawler):
         )
 
 
+def _wp_stars(percent: object) -> float | None:
+    """WordPress.org stores a plugin's rating as 0-100; 0 with no ratings means unknown."""
+    try:
+        value = float(percent)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return round(value / 20, 2) if value > 0 else None
+
+
 _RATING_RE = re.compile(r"(\d)\s*(?:out of 5|stars?)", re.I)
 
 
@@ -182,60 +225,74 @@ class WordPressReviewsCrawler(BaseCrawler):
         config = kwargs.get("config") or {}
         assert isinstance(config, dict)
         max_stars = _int(config.get("max_stars"), _DEFAULT_MAX_STARS)
-        per_term = _int(config.get("plugins_per_term"), 3)
+        per_term = _int(config.get("plugins_per_term"), 8)
+        search_pages = min(_int(config.get("search_pages"), 1), 5)
+        total_cap, per_plugin_cap, pages = _caps(config, limit)
 
         plugins: dict[str, dict] = {}
         for slug in config.get("plugin_slugs") or []:
             plugins[str(slug)] = {"slug": str(slug)}
         for term in _terms(config, query):
-            try:
-                resp = await client.get(
-                    WP_SEARCH_URL,
-                    params={
-                        "action": "query_plugins",
-                        "request[search]": term,
-                        "request[per_page]": per_term,
-                        "request[fields][short_description]": 0,
-                    },
-                    headers=self._headers(),
-                    timeout=self.timeout,
-                )
-                resp.raise_for_status()
-                for plugin in resp.json().get("plugins", [])[:per_term]:
+            for page in range(1, search_pages + 1):
+                try:
+                    resp = await client.get(
+                        WP_SEARCH_URL,
+                        params={
+                            "action": "query_plugins",
+                            "request[search]": term,
+                            "request[per_page]": per_term,
+                            "request[page]": page,
+                            "request[fields][short_description]": 0,
+                        },
+                        headers=self._headers(),
+                        timeout=self.timeout,
+                    )
+                    resp.raise_for_status()
+                    found = resp.json().get("plugins", [])[:per_term]
+                except Exception as exc:
+                    logger.warning("WordPress plugin search failed for %r: %s", term, exc)
+                    self.note_error(exc)
+                    break
+                for plugin in found:
                     if plugin.get("slug"):
                         plugins.setdefault(str(plugin["slug"]), plugin)
-            except Exception as exc:
-                logger.warning("WordPress plugin search failed for %r: %s", term, exc)
-                self.note_error(exc)
+                if len(found) < per_term:
+                    break
 
         signals: list[RawSignal] = []
         seen: set[str] = set()
-        per_plugin_cap = max(1, -(-limit // max(1, len(plugins))))
         for slug, plugin in plugins.items():
-            if len(signals) >= limit:
+            if len(signals) >= total_cap:
                 break
-            try:
-                resp = await client.get(
-                    WP_REVIEWS_URL.format(slug=slug),
-                    headers={"User-Agent": self.user_agent, "Accept": "application/rss+xml, text/xml"},
-                    timeout=self.timeout,
-                    follow_redirects=True,
-                )
-                resp.raise_for_status()
-                items = parse_wp_reviews_feed(resp.text)
-            except Exception as exc:
-                logger.warning("WordPress reviews failed for %s: %s", slug, exc)
-                self.note_error(exc)
-                continue
             taken = 0
-            for item in items:
-                sig = self._item_to_signal(item, slug, plugin, query, max_stars)
-                if sig is None or sig.external_id in seen:
-                    continue
-                seen.add(sig.external_id)
-                signals.append(sig)
-                taken += 1
-                if taken >= per_plugin_cap or len(signals) >= limit:
+            for page in range(1, pages + 1):
+                url = WP_REVIEWS_URL.format(slug=slug) + (f"?paged={page}" if page > 1 else "")
+                try:
+                    resp = await client.get(
+                        url,
+                        headers={"User-Agent": self.user_agent, "Accept": "application/rss+xml, text/xml"},
+                        timeout=self.timeout,
+                        follow_redirects=True,
+                    )
+                    resp.raise_for_status()
+                    items = parse_wp_reviews_feed(resp.text)
+                except Exception as exc:
+                    logger.warning("WordPress reviews failed for %s page %d: %s", slug, page, exc)
+                    self.note_error(exc)
+                    break
+                fresh = [i for i in items if i.get("guid") and i["guid"] not in seen]
+                if not fresh:  # empty page, or a feed that ignores paging and repeats page 1
+                    break
+                for item in fresh:
+                    sig = self._item_to_signal(item, slug, plugin, query, max_stars)
+                    seen.add(item["guid"])
+                    if sig is None:
+                        continue
+                    signals.append(sig)
+                    taken += 1
+                    if taken >= per_plugin_cap or len(signals) >= total_cap:
+                        break
+                if taken >= per_plugin_cap or len(signals) >= total_cap:
                     break
         return signals
 
@@ -266,6 +323,9 @@ class WordPressReviewsCrawler(BaseCrawler):
                 "plugin_name": name,
                 "plugin_rating_percent": plugin.get("rating"),
                 "plugin_num_ratings": plugin.get("num_ratings"),
+                # average stars (0-5) from WordPress's 0-100 rating; None when unknown
+                "app_average_rating": _wp_stars(plugin.get("rating")),
+                "app_rating_count": plugin.get("num_ratings"),
                 "plugin_active_installs": plugin.get("active_installs"),
             },
         )
