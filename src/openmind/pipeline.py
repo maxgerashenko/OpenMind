@@ -60,6 +60,31 @@ BACKFILL_SLICE_DAYS = 30
 BACKFILL_SOURCES = {"hackernews"}
 BACKFILL_MIN_GAP = timedelta(hours=3)  # at least this long between two backfill slices of a source
 BACKFILL_AT_PREFIX = "backfill_at:"
+BACKFILL_SLOW_PREFIX = "backfill_slow:"  # back-off level after rate limiting: 0 = normal
+BACKFILL_MAX_SLOW = 4
+RATE_LIMIT_MARKERS = ("429", "403", "too many", "rate limit")
+
+
+def _slow_level(db: Database, sid: str) -> int:
+    try:
+        return max(0, min(BACKFILL_MAX_SLOW, int(db.get_setting(BACKFILL_SLOW_PREFIX + sid) or 0)))
+    except ValueError:
+        return 0
+
+
+def _backfill_gap(level: int) -> timedelta:
+    """3 h normally; doubles per back-off level (6 h, 12 h, 24 h, 48 h)."""
+    return BACKFILL_MIN_GAP * (2 ** level)
+
+
+def _backfill_slice(level: int) -> timedelta:
+    """30 days normally; halves per back-off level (15, 7, 3, 1 days)."""
+    return timedelta(days=max(1, BACKFILL_SLICE_DAYS // (2 ** level)))
+
+
+def _was_rate_limited(report_row: dict) -> bool:
+    err = str(report_row.get("error") or "").lower()
+    return any(m in err for m in RATE_LIMIT_MARKERS)
 
 
 def _backfill_windows(
@@ -76,7 +101,7 @@ def _backfill_windows(
         last = db.get_setting(BACKFILL_AT_PREFIX + sid)
         if last:
             try:
-                if now - datetime.fromisoformat(last) < BACKFILL_MIN_GAP:
+                if now - datetime.fromisoformat(last) < _backfill_gap(_slow_level(db, sid)):
                     continue  # too soon after the previous slice: skip this source this run
             except ValueError:
                 pass
@@ -87,7 +112,7 @@ def _backfill_windows(
                 start = datetime.fromisoformat(raw)
             except ValueError:
                 pass
-        out[sid] = (start, min(start + timedelta(days=BACKFILL_SLICE_DAYS), now))
+        out[sid] = (start, min(start + _backfill_slice(_slow_level(db, sid)), now))
     return out
 
 
@@ -194,8 +219,15 @@ async def run_discovery_pipeline(
         # Remember the cutoff for next time, only for sources that did not fail outright.
         for r in source_report:
             sid = r["source_id"]
+            if sid in windows and _was_rate_limited(r):
+                # slow down: longer wait and a smaller slice next time; the slice is retried
+                db.set_setting(BACKFILL_SLOW_PREFIX + sid, str(min(BACKFILL_MAX_SLOW, _slow_level(db, sid) + 1)))
+                db.set_setting(BACKFILL_AT_PREFIX + sid, started_at.isoformat())
+                continue
             if r.get("status") == "failed":
                 continue
+            if sid in windows and _slow_level(db, sid) > 0:
+                db.set_setting(BACKFILL_SLOW_PREFIX + sid, str(_slow_level(db, sid) - 1))  # recovered a step
             if sid in windows and windows[sid][1] < started_at:
                 # more slices to go: next run continues where this one stopped
                 db.set_setting(BACKFILL_PREFIX + sid, windows[sid][1].isoformat())

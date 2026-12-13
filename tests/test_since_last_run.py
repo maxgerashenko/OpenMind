@@ -105,3 +105,25 @@ def test_hn_sends_cutoff():
 
     asyncio.run(HackerNewsCrawler("t").crawl(C(), "q", 8, config={"since": "2026-12-01T00:00:00+00:00"}))
     assert all(p["numericFilters"].startswith("created_at_i>") for p in sent)
+
+
+def test_rate_limit_slows_the_backfill(tmp_path):
+    class Limited(_Posts):
+        async def crawl(self, client, query, limit=15, **kwargs):
+            self.config_seen = kwargs.get("config")
+            self.note_error("Client error '429 Too Many Requests'")
+            return []
+
+    db = Database(tmp_path / "t.db")
+    r = CrawlRequest(query="invoicing", sources=[SourceType.HACKER_NEWS])
+    asyncio.run(run_discovery_pipeline(r, db, Settings(), llm_client=None,
+                                       crawlers={SourceType.HACKER_NEWS: Limited([])}))
+    assert db.get_setting("backfill_slow:hackernews") == "1"
+    assert db.get_setting("backfill_from:hackernews") is None  # same slice is retried
+    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat())
+    _, c = _run(db, [])
+    assert c is not None and c.config_seen is None  # 4 h is inside the doubled 6 h gap
+    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(hours=7)).isoformat())
+    _, c = _run(db, [])
+    span = datetime.fromisoformat(c.config_seen["until"]) - datetime.fromisoformat(c.config_seen["since"])
+    assert span == timedelta(days=15)
