@@ -67,10 +67,13 @@ def test_flow_only_uses_the_eight_criteria_and_known_inputs():
 
 
 def test_money_mentions():
-    assert money_mentions("I pay $40/mo today, would pay $1,200 per year or $2.5k. No 40 dollars.") == [
+    assert money_mentions("I pay $40/mo today, would pay $1,200 per year or $2.5k. In 2024 we shipped.") == [
         "$40/mo", "$1,200 per year", "$2.5k",
     ]
     assert money_mentions("no prices here, just $ signs and a$b") == []
+    assert money_mentions("we pay 40 dollars a month, maybe 15 bucks or 20 USD") == [
+        "40 dollars a month", "15 bucks", "20 USD",
+    ]
 
 
 def test_signal_inputs_for_a_post():
@@ -88,9 +91,11 @@ def test_signal_inputs_do_not_invent_what_a_source_lacks():
     # RSS has no votes or comments: those inputs are absent, not zero.
     rss = {i for i, _, _ in compute_signal_inputs(_post(source=SourceType.RSS))}
     assert "upvotes" not in rss and "comments" not in rss and "pain_words" in rss
-    # An interview only carries dollar amounts.
+    # Prices are read from user posts only: not from interviews, and not from promo posts.
     pod = _post(source=SourceType.PODCAST, metadata={"signal_kind": SignalKind.INTERVIEW})
-    assert [i for i, _, _ in compute_signal_inputs(pod)] == ["money_mentioned"]
+    assert compute_signal_inputs(pod) == []
+    promo = _post(title="Show HN: my tool, $20/mo")
+    assert "money_mentioned" not in {i for i, _, _ in compute_signal_inputs(promo)}
 
 
 def test_signal_inputs_for_listings():
@@ -338,6 +343,11 @@ def test_classify_post_is_a_title_check():
     assert classify_post("Launch HN: Acme (YC S24)") == (-1, "promo")
     assert classify_post("How do you handle client invoices?") == (1, "user")
     assert classify_post("Frustrated with manual reporting") == (1, "user")
+    for t in ("Validate my idea: invoicing for vets", "Feedback wanted on my SaaS landing page",
+              "Looking for feedback on our new app", "I just launched a CRM", "Roast my startup",
+              "Would you use this? a tool for plumbers"):
+        assert classify_post(t) == (-1, "promo"), t
+    assert classify_post("Ask HN: how do you validate ideas?") == (1, "user")
     assert classify_post("Quarterly update on the market") == (0, "unclear")
     # a seller who also asks a question is still a seller
     assert classify_post("I built a tool, would you use it?") == (-1, "promo")

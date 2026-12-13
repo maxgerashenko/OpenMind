@@ -23,6 +23,9 @@ from typing import Any
 from pydantic import BaseModel
 
 from openmind.agents.analyzer import (
+    is_review_signal,
+    pain_keywords_for,
+    review_stars,
     B2B_BUDGET_KEYWORDS,
     PAIN_KEYWORDS,
     money_mentions,
@@ -78,10 +81,11 @@ INPUTS: list[InputDef] = [
         read_from="subreddit, forum or site of the post",
     ),
     InputDef(
-        id="money_mentioned", label="$ mentioned", unit="dollar amounts",
-        description="Dollar amounts people write in the post: what they pay today or would pay.",
-        read_from="post title and text",
-        note="Collected for every post. Its two formula terms are off until you connect them.",
+        id="money_mentioned", label="Price mentions", unit="price mentions",
+        description="How many prices or dollar amounts real users write in their posts: what they pay "
+                    "today or would pay. Posts from sellers promoting their own product are not counted.",
+        read_from="title and text of user posts (Hacker News, Reddit); promo posts skipped",
+        note="Its two formula terms are off until you connect them. Most posts name no price, so zero is normal.",
     ),
     InputDef(
         id="post_type", label="Post type", unit="-1 promo, 0 unclear, +1 user",
@@ -118,26 +122,29 @@ INPUTS: list[InputDef] = [
     ),
     InputDef(
         id="reviews", label="Reviews", unit="rating and review count",
-        description="Ratings and review counts of the tools people use today.",
-        read_from="no source yet",
-        status=NOT_COLLECTED,
+        description="Average star rating and number of ratings of the apps and plugins people review today.",
+        read_from="App Store (iTunes Search) and WordPress.org plugin directory, saved with each low-star review",
         per_idea=False,
-        note="Not yet collected: no current source exposes ratings or review counts.",
+        note="Value is the app's average stars (0-5); the rating count and the review's own stars are in the "
+             "text. Market context: reviews are not linked to ideas, so no hypothesis reads it yet. "
+             "Only apps with at least one kept low-star review are covered.",
     ),
 ]
 INPUTS_BY_ID: dict[str, InputDef] = {i.id: i for i in INPUTS}
 
 # What each crawler can deliver. A source added in the UI without a crawler provides nothing.
-_POST = ["pain_words", "budget_words", "money_mentioned", "post_type", "threads"]
+_POST = ["pain_words", "budget_words", "post_type", "threads"]
 SOURCE_PROVIDES: dict[str, list[str]] = {
-    "hackernews": _POST + ["upvotes", "comments", "community", "post_age_years"],
-    "reddit": _POST + ["upvotes", "comments", "community", "post_age_years"],
+    # Price mentions are read only where people write as users (HN and Reddit), never from
+    # podcasts, feeds or reviews.
+    "hackernews": _POST + ["money_mentioned", "upvotes", "comments", "community", "post_age_years"],
+    "reddit": _POST + ["money_mentioned", "upvotes", "comments", "community", "post_age_years"],
     "web": _POST + ["community"],
     "rss": _POST + ["community"],
-    "podcast": ["money_mentioned"],
+    "podcast": [],
     # Low-star app/plugin reviews: real user voice. "$ mentioned" is deliberately not listed.
-    "applereviews": ["pain_words", "budget_words", "community", "post_age_years"],
-    "wordpressreviews": ["pain_words", "budget_words", "community", "post_age_years"],
+    "applereviews": ["pain_words", "budget_words", "community", "post_age_years", "reviews"],
+    "wordpressreviews": ["pain_words", "budget_words", "community", "post_age_years", "reviews"],
     "empireflippers": ["revenue", "capital"],
     "businessesforsale": [],  # the page exposes titles only (profit sometimes, never revenue/price)
     "microns": ["revenue", "capital"],
@@ -167,10 +174,10 @@ HYPOTHESIS_FORMULAS: dict[str, dict[str, Any]] = {
     },
     "willingness_to_pay": {
         "formula": "4.8 + 0.75 × budget words (max +4.2)",
-        "detail": "Optional: +0.5 when a linked post mentions a dollar amount.",
+        "detail": "Optional: +0.5 when a linked user post mentions a price.",
         "terms": [
             {"input": "budget_words", "effect": "+0.75 per budget word, max +4.2", "default": True},
-            {"input": "money_mentioned", "effect": "+0.5 if any dollar amount is mentioned", "default": False},
+            {"input": "money_mentioned", "effect": "+0.5 if a user post mentions a price", "default": False},
         ],
     },
     "competition_moat": {
@@ -196,10 +203,10 @@ HYPOTHESIS_FORMULAS: dict[str, dict[str, Any]] = {
     },
     "time_to_revenue": {
         "formula": "6.6 + 0.8 if 2 or more budget words",
-        "detail": "Optional: +0.3 when a linked post mentions a dollar amount.",
+        "detail": "Optional: +0.3 when a linked user post mentions a price.",
         "terms": [
             {"input": "budget_words", "effect": "+0.8 at 2 or more budget words", "default": True},
-            {"input": "money_mentioned", "effect": "+0.3 if any dollar amount is mentioned", "default": False},
+            {"input": "money_mentioned", "effect": "+0.3 if a user post mentions a price", "default": False},
         ],
     },
     "retention_potential": {
@@ -270,6 +277,9 @@ CREATE TABLE IF NOT EXISTS run_sources (
     status TEXT NOT NULL,
     signal_count INTEGER NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '',
+    returned INTEGER,
+    dated INTEGER,
+    engaged INTEGER,
     PRIMARY KEY (run_id, source_id)
 );
 
@@ -427,7 +437,14 @@ def _tokens(text: str) -> set[str]:
 
 
 _PROMO_TITLE = re.compile(
-    r"^\s*(show|launch)\s+hn\b|\bi\s+(built|made|created|launched)\b|\b(introducing|we(?:'| ha)ve launched)\b",
+    r"^\s*(show|launch)\s+hn\b"
+    r"|\bi\s+(built|made|created|launched|developed|just\s+(built|made|launched|shipped))\b"
+    r"|\b(introducing|we(?:'| ha)ve launched|just\s+launched|now\s+live)\b"
+    r"|\b(validate|validating|roast|rate|review)\s+(my|our)\s+(\w+\s+)?(idea|startup|app|product|landing\s+page|saas|mvp|site|website)\b"
+    r"|\b(feedback|thoughts|opinions?)\s+(wanted|needed|appreciated|welcome|please)\b"
+    r"|\b(looking|seeking|asking)\s+for\s+(early\s+)?(feedback|beta\s+(testers|users)|testers)\b"
+    r"|\b(beta|early\s+access)\s+(testers?|users?)\s+(wanted|needed)\b"
+    r"|\bwould\s+you\s+(use|pay\s+for)\s+(this|my|our)\b",
     re.IGNORECASE,
 )
 _ASK_TITLE = re.compile(r"^\s*ask\s+hn\b|\?", re.IGNORECASE)
@@ -440,6 +457,11 @@ def classify_post(title: str) -> tuple[int, str]:
     if _ASK_TITLE.search(title) or (_tokens(title) & PAIN_KEYWORDS):
         return 1, "user"
     return 0, "unclear"
+
+
+def _is_promo(signal: RawSignal) -> bool:
+    """A maker promoting their own product: not user voice, so its prices are not demand."""
+    return signal.metadata.get("signal_kind") == SignalKind.PROMO or classify_post(signal.title)[1] == "promo"
 
 
 def _age_years(signal: RawSignal) -> float | None:
@@ -470,6 +492,21 @@ def _listing_revenue(meta: dict[str, Any]) -> tuple[float, str] | None:
     return None
 
 
+def _review_rating(meta: dict[str, Any]) -> tuple[float, str] | None:
+    """(average stars of the app/plugin, readable text) from a review signal's metadata."""
+    avg = meta.get("app_average_rating")
+    if not isinstance(avg, (int, float)) or isinstance(avg, bool) or not 0 < avg <= 5:
+        return None
+    name = meta.get("app_name") or meta.get("plugin_name") or "app"
+    count = meta.get("app_rating_count")
+    parts = [f"{name}: {float(avg):.1f} stars average"]
+    if isinstance(count, (int, float)) and not isinstance(count, bool) and count > 0:
+        parts.append(f"{int(count):,} ratings")
+    if isinstance(meta.get("review_rating"), int):
+        parts.append(f"this review {meta['review_rating']} stars")
+    return round(float(avg), 2), ", ".join(parts)
+
+
 def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, str]]:
     """(input_id, number, text) for every input this signal really carries.
 
@@ -490,9 +527,17 @@ def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, st
             out.append(("capital", float(ask), f"{_fmt_money(float(ask))} asking price"))
         return out
 
+    if "reviews" in provides:
+        review = _review_rating(signal.metadata)
+        if review:
+            out.append(("reviews", review[0], review[1]))
     if "pain_words" in provides:
-        hits = sorted(_tokens(text) & PAIN_KEYWORDS)
-        out.append(("pain_words", float(len(hits)), ", ".join(hits)))
+        hits = sorted(_tokens(text) & pain_keywords_for(signal))
+        detail = ", ".join(hits)
+        stars = review_stars(signal) if is_review_signal(signal) else None
+        if stars:  # the star rating is what scores review pain; words are detail
+            detail = f"{stars}-star review" + (f"; {detail}" if detail else "")
+        out.append(("pain_words", float(len(hits)), detail))
     if "budget_words" in provides:
         hits = sorted(_tokens(text) & B2B_BUDGET_KEYWORDS)
         out.append(("budget_words", float(len(hits)), ", ".join(hits)))
@@ -502,7 +547,7 @@ def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, st
         out.append(("comments", float(signal.comment_count), ""))
     if "community" in provides and signal.community:
         out.append(("community", 1.0, signal.community))
-    if "money_mentioned" in provides:
+    if "money_mentioned" in provides and not _is_promo(signal):
         amounts = money_mentions(text)
         out.append(("money_mentioned", float(len(amounts)), ", ".join(amounts[:10])))
     if "post_type" in provides:
@@ -537,7 +582,7 @@ def compute_idea_inputs(
         out.append(("comments", round(sum(s.comment_count for s in linked_signals) / n, 2), f"average of {n} post(s)"))
     communities = sorted({s.community for s in linked_signals if s.community})
     out.append(("community", float(len(communities)), ", ".join(communities)))
-    amounts = money_mentions(" ".join(f"{s.title} {s.body}" for s in linked_signals))
+    amounts = money_mentions(" ".join(f"{s.title} {s.body}" for s in linked_signals if not _is_promo(s)))
     out.append(("money_mentioned", float(len(amounts)), ", ".join(amounts[:10])))
     if linked_signals:
         kinds = [classify_post(s.title) for s in linked_signals]

@@ -90,6 +90,10 @@ def _since_map(request: CrawlRequest, db: Database) -> dict[str, datetime]:
 # one slice per run, so no site sees a year of requests at once.
 BACKFILL_PREFIX = "backfill_to:"  # backfill runs newest to oldest: this is the oldest moment covered so far
 BACKFILL_DAYS = 183  # about 6 months
+# Recency limit: a dated post older than this is not stored (old threads say little about demand now).
+# Raw-layer rule only; the built-in criteria and boards are untouched. The "Fresh demand" custom
+# hypothesis still discounts by post_age_years inside the limit.
+MAX_POST_AGE_YEARS = 3
 BACKFILL_SLICE_DAYS = 7  # one week per slice
 BACKFILL_SOURCES = {"hackernews"}
 BACKFILL_MIN_GAP = timedelta(minutes=55)  # between two slices of a source: one per hour, with slack for the run time (doubles per back-off level)
@@ -205,6 +209,31 @@ def _drop_older_than_cutoff(
     return kept, fixed
 
 
+def _drop_too_old(
+    signals: list[RawSignal], report: list[dict], now: datetime
+) -> tuple[list[RawSignal], list[dict]]:
+    """Drop dated posts older than MAX_POST_AGE_YEARS; the count shows in the source report."""
+    floor = now - timedelta(days=365.25 * MAX_POST_AGE_YEARS)
+
+    def too_old(s: RawSignal) -> bool:
+        if not s.published_at or s.metadata.get("signal_kind") == SignalKind.LISTING:
+            return False
+        pub = s.published_at if s.published_at.tzinfo else s.published_at.replace(tzinfo=timezone.utc)
+        return pub < floor
+
+    skipped: dict[str, int] = {}
+    for s in signals:
+        if too_old(s):
+            skipped[s.source.value] = skipped.get(s.source.value, 0) + 1
+    kept = [s for s in signals if not too_old(s)]
+    fixed = [
+        {**r, "signal_count": r["signal_count"] - skipped.get(r["source_id"], 0),
+         "skipped_too_old": skipped.get(r["source_id"], 0)}
+        for r in report
+    ]
+    return kept, fixed
+
+
 async def run_discovery_pipeline(
     request: CrawlRequest,
     db: Database,
@@ -268,6 +297,7 @@ async def run_discovery_pipeline(
         )
         source_report = _flag_silent_sources(source_report, db, set(BACKFILL_SOURCES))
         signals, source_report = _drop_older_than_cutoff(signals, source_report, since, {k: b for k, (_, b) in windows.items()})
+        signals, source_report = _drop_too_old(signals, source_report, started_at)
         # Posts an earlier crawl already stored are not saved again: the nightly crawl would
         # otherwise re-count the same posts and inflate every score built on them.
         signals, source_report = _drop_already_seen(signals, source_report, db.seen_post_keys(run.id))

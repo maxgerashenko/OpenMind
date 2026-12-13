@@ -60,8 +60,8 @@ function makeEnv() {
   idea("idea_hi", "run_2", "Strong idea", [9, 8, 9, 7, 8, 9, 8, 7]);
   idea("idea_lo", "run_2", "Weak idea", [4, 5, 4, 5, 5, 5, 5, 5]);
   run("INSERT INTO idea_inputs VALUES ('idea_hi', 'run_2', 'pain_words', 2, 'frustrated, invoice')");
-  run("INSERT INTO run_sources VALUES ('run_2', 'hackernews', 'ok', 1, '')");
-  run("INSERT INTO run_sources VALUES ('run_2', 'flippa', 'failed', 0, 'HTTP 403')");
+  run("INSERT INTO run_sources VALUES ('run_2', 'hackernews', 'ok', 1, '', 40, 30, 10)");
+  run("INSERT INTO run_sources (run_id, source_id, status, signal_count, error) VALUES ('run_2', 'flippa', 'failed', 0, 'HTTP 403')");
   run("INSERT INTO run_flow VALUES ('run_2', 'heuristic', '{\"pain_urgency\":[\"pain_words\",\"upvotes\"]}')");
   return { env: { ALLOWED_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, ALLOWED_EMAILS: "me@example.com", DB: d1(sqlite) }, sqlite };
 }
@@ -107,10 +107,13 @@ test("GET /api/flow returns the whole canvas graph", async () => {
   assert.deepEqual([hn.enabled, hn.signals, hn.has_crawler, hn.last_run.status], [true, 1, true, "ok"]);
   assert.ok(hn.provides.includes("upvotes"));
   assert.equal(body.sources.find(s => s.id === "flippa").last_run.error, "HTTP 403");
+  assert.deepEqual([hn.last_run.returned, hn.last_run.dated, hn.last_run.engaged], [40, 30, 10]);
+  assert.equal(body.sources.find(s => s.id === "flippa").last_run.returned, null); // run made before the flags
   assert.equal(body.dataset.signals, 2);
   assert.equal(body.inputs.length, 12);
   const reviews = body.inputs.find(i => i.id === "reviews");
-  assert.deepEqual([reviews.status, reviews.enabled, reviews.signals_with_value], ["not_collected", false, 0]);
+  assert.deepEqual([reviews.status, reviews.enabled, reviews.signals_with_value], ["collected", true, 0]);
+  assert.deepEqual(reviews.provided_by, ["applereviews", "wordpressreviews"]);
   assert.equal(body.inputs.find(i => i.id === "revenue").signals_with_value, 1);
   assert.deepEqual(body.inputs.find(i => i.id === "revenue").provided_by, ["empireflippers", "microns", "buymicrostartups"]);
   assert.equal(body.hypotheses.filter(h => !h.is_custom).length, 8);
@@ -147,7 +150,7 @@ test("connections: disconnect and reconnect an input, with clear refusals", asyn
   const noTerm = await api(env, "POST", "/api/connections", { from: "input:community", to: "hypothesis:pain_urgency" });
   assert.equal(noTerm.status, 422);
   assert.match(noTerm.body.error, /no term for Community/);
-  assert.equal((await api(env, "POST", "/api/connections", { from: "dataset:signals", to: "input:reviews" })).status, 422);
+  assert.equal((await api(env, "POST", "/api/connections", { from: "dataset:signals", to: "input:reviews" })).status, 200); // collected now
   assert.equal((await api(env, "POST", "/api/connections", { from: "input:pain_words", to: "board:x" })).status, 400);
   assert.equal((await api(env, "POST", "/api/connections", { from: "nonsense", to: "input:x" })).status, 400);
 

@@ -11,6 +11,7 @@ from openmind.models import (
     CriterionScore,
     PainPoint,
     RawSignal,
+    SignalKind,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,40 @@ PAIN_KEYWORDS = {
     "reporting",
 }
 
+# Extra complaint words, used ONLY for app/plugin reviews (never for HN/Reddit, so the scores
+# of those sources do not move). Reviews rarely use "frustrated"/"manual"; they say "crashes".
+REVIEW_PAIN_KEYWORDS = {
+    "crash", "crashes", "crashed", "crashing", "bug", "bugs", "buggy", "glitch", "error", "errors",
+    "fails", "failed", "failing", "freezes", "freeze", "useless", "worthless", "terrible", "awful",
+    "horrible", "worst", "garbage", "scam", "refund", "unusable", "disappointing", "disappointed",
+    "annoying", "confusing", "misleading", "lost", "support", "ignored", "stopped", "unresponsive",
+    "cancel", "subscription", "ads", "unreliable", "laggy", "lag", "waste", "regret", "uninstall",
+    "uninstalled", "deleted", "doesn", "didn", "won", "can", "cannot", "impossible", "missing",
+}
+
+# Star rating is the pain signal for a review; words only add detail on top.
+_STAR_PAIN_BONUS = {1: 3.5, 2: 2.8, 3: 1.6}
+
+
+def is_review_signal(sig: RawSignal) -> bool:
+    return sig.source.value in ("applereviews", "wordpressreviews")
+
+
+def review_stars(sig: RawSignal) -> int | None:
+    """Star rating (1-5) of a review signal, None when the source did not provide one."""
+    value = (sig.metadata or {}).get("review_rating")
+    return int(value) if isinstance(value, (int, float)) and 1 <= int(value) <= 5 else None
+
+
+def star_pain_bonus(sig: RawSignal) -> float:
+    stars = review_stars(sig) if is_review_signal(sig) else None
+    return _STAR_PAIN_BONUS.get(stars, 0.0) if stars else 0.0
+
+
+def pain_keywords_for(sig: RawSignal) -> set[str]:
+    return PAIN_KEYWORDS | REVIEW_PAIN_KEYWORDS if is_review_signal(sig) else PAIN_KEYWORDS
+
+
 B2B_BUDGET_KEYWORDS = {
     "b2b",
     "saas",
@@ -68,13 +103,15 @@ B2B_BUDGET_KEYWORDS = {
 
 
 _MONEY_RE = re.compile(
-    r"(?<![\w$])\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kKmM]|bn)\b)?"
-    r"(?:\s?(?:/|per|a)\s?(?:mo|month|yr|year|user|seat|hr|hour|week|day)\b)?"
+    r"(?:(?<![\w$])\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kKmM]|bn)\b)?"
+    r"|(?<![\w$.,])\d[\d,]*(?:\.\d+)?\s?(?:dollars|bucks|usd)\b)"
+    r"(?:\s?(?:/|per|a)\s?(?:mo|month|yr|year|user|seat|hr|hour|week|day)\b)?",
+    re.IGNORECASE,
 )
 
 
 def money_mentions(text: str) -> list[str]:
-    """Dollar amounts written in the text, in order, e.g. ['$40/mo', '$1,200']."""
+    """Price mentions written in the text, in order, e.g. ['$40/mo', '$1,200', '40 dollars']."""
     return [re.sub(r"\s+", " ", m.group(0)).strip() for m in _MONEY_RE.finditer(text or "")]
 
 
@@ -190,9 +227,12 @@ def _heuristic_extract_pain_points(
     scored_signals: list[tuple[float, RawSignal, set[str]]] = []
     for sig in signals:
         tokens = set(re.findall(r"[a-z0-9]+", f"{sig.title} {sig.body}".lower()))
-        pain_hits = tokens & PAIN_KEYWORDS
+        pain_hits = tokens & pain_keywords_for(sig)
         engagement_bonus = min(3.5, (sig.engagement_score * 0.03) + (sig.comment_count * 0.05))
-        pain_score = 4.5 + min(2.5, len(pain_hits) * 0.65) + engagement_bonus
+        # Reviews: the star rating carries the pain, words add detail (smaller word weight).
+        star_bonus = star_pain_bonus(sig)
+        word_weight = 0.3 if star_bonus else 0.65
+        pain_score = 4.5 + star_bonus + min(2.5, len(pain_hits) * word_weight) + engagement_bonus
         scored_signals.append((min(9.8, pain_score), sig, pain_hits))
 
     scored_signals.sort(key=lambda item: item[0], reverse=True)
@@ -223,7 +263,8 @@ def _heuristic_extract_pain_points(
                 severity=_clamp_score(score),
                 frequency_signal=(
                     f"Engagement {sig.engagement_score} pts / {sig.comment_count} comments; "
-                    f"pain cues: {', '.join(sorted(pain_hits)) or 'discussion demand'}"
+                    + (f"{review_stars(sig)}-star review; " if star_pain_bonus(sig) else "")
+                    + f"pain cues: {', '.join(sorted(pain_hits)) or 'discussion demand'}"
                 ),
                 existing_workarounds=workarounds,
                 evidence_quotes=[snippet] if snippet else [],
@@ -393,8 +434,8 @@ def _heuristic_synthesize_ideas(
         else:
             severity = 4.5
             for s in linked_sigs:
-                sig_hits = len(set(re.findall(r"[a-z0-9]+", f"{s.title} {s.body}".lower())) & PAIN_KEYWORDS)
-                bonus = min(
+                sig_hits = len(set(re.findall(r"[a-z0-9]+", f"{s.title} {s.body}".lower())) & pain_keywords_for(s))
+                bonus = star_pain_bonus(s) + min(
                     3.5,
                     (s.engagement_score * 0.03 if pain_inputs_on[1] else 0.0)
                     + (s.comment_count * 0.05 if pain_inputs_on[2] else 0.0),
@@ -416,7 +457,13 @@ def _heuristic_synthesize_ideas(
             if linked_sigs
             else 5.0
         )
-        has_money = bool(money_mentions(" ".join(f"{s.title} {s.body}" for s in linked_sigs)))
+        has_money = bool(
+            money_mentions(
+                " ".join(
+                    f"{s.title} {s.body}" for s in linked_sigs if s.metadata.get("signal_kind") != SignalKind.PROMO
+                )
+            )
+        )
 
         wtp_hits = b2b_hits if on("willingness_to_pay", "budget_words") else 0
         ttr_hits = b2b_hits if on("time_to_revenue", "budget_words") else 0

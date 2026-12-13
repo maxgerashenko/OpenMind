@@ -316,3 +316,7 @@ table.rank.two tr.r3 td.heat{border-radius:4px;font-size:.85rem}
 .ev .pin{margin:.15rem 0 .4rem;display:flex;flex-wrap:wrap;gap:.25rem;word-break:normal}
 .tag.off{opacity:.45;text-decoration:line-through}
 .ev.sigs{list-style:none;padding:0}.ev.sigs li{border:1px solid var(--line);border-radius:.5rem;padding:.5rem .65rem;margin:.4rem 0}
+
+/* per-source health flags */
+.hflag{display:inline-block;background:var(--warn-s);color:var(--warn);border-radius:99px;padding:.05rem .55rem;font-size:.78rem;margin:0 .3rem .2rem 0}
+.hok{color:var(--muted);font-size:.85rem}.hbad{color:var(--warn);font-weight:600}
