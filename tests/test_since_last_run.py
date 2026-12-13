@@ -7,7 +7,7 @@ from openmind.config import Settings
 from openmind.discovery.base import BaseCrawler
 from openmind.discovery.hackernews import HackerNewsCrawler
 from openmind.models import CrawlRequest, RawSignal, SourceType
-from openmind.pipeline import run_discovery_pipeline
+from openmind.pipeline import BACKFILL_DAYS, run_discovery_pipeline
 from openmind.storage.db import Database, idea_key
 
 
@@ -42,18 +42,18 @@ def test_first_run_backfills_a_year_in_slices(tmp_path):
     span = datetime.fromisoformat(cfg["until"]) - datetime.fromisoformat(cfg["since"])
     assert span == timedelta(days=30)
     assert db.get_setting("last_crawl:hackernews") is None  # still backfilling
-    assert db.get_setting("backfill_from:hackernews") == cfg["until"]
+    assert db.get_setting("backfill_to:hackernews") == cfg["since"]  # newest slice first
     # a second try inside 15 minutes is skipped: the crawler is not called at all
     _, skipped = _run(db, [])
     assert skipped.config_seen is None
     db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat())
     _, c2 = _run(db, [])
-    assert c2.config_seen["since"] == cfg["until"]  # next attempt continues
+    assert c2.config_seen["until"] == cfg["since"]  # next attempt continues further back
 
 
 def test_backfill_finishes_then_goes_incremental(tmp_path):
     db = Database(tmp_path / "t.db")
-    db.set_setting("backfill_from:hackernews", (datetime.now(timezone.utc) - timedelta(days=3)).isoformat())
+    db.set_setting("backfill_to:hackernews", (datetime.now(timezone.utc) - timedelta(days=BACKFILL_DAYS - 3)).isoformat())
     _run(db, [])
     assert db.get_setting("last_crawl:hackernews")
     _, c = _run(db, [])
@@ -119,7 +119,7 @@ def test_rate_limit_slows_the_backfill(tmp_path):
     asyncio.run(run_discovery_pipeline(r, db, Settings(), llm_client=None,
                                        crawlers={SourceType.HACKER_NEWS: Limited([])}))
     assert db.get_setting("backfill_slow:hackernews") == "1"
-    assert db.get_setting("backfill_from:hackernews") is None  # same slice is retried
+    assert db.get_setting("backfill_to:hackernews") is None  # same slice is retried
     db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat())
     _, c = _run(db, [])
     assert c is not None and c.config_seen is None  # 20 min is inside the doubled 30 min gap

@@ -54,7 +54,7 @@ def _since_map(request: CrawlRequest, db: Database) -> dict[str, datetime]:
 
 # First-time backfill: sources whose search can be limited by date reach back a year, but only
 # one slice per run, so no site sees a year of requests at once.
-BACKFILL_PREFIX = "backfill_from:"
+BACKFILL_PREFIX = "backfill_to:"  # backfill runs newest to oldest: this is the oldest moment covered so far
 BACKFILL_DAYS = 183  # about 6 months
 BACKFILL_SLICE_DAYS = 30
 BACKFILL_SOURCES = {"hackernews"}
@@ -130,14 +130,15 @@ def _backfill_windows(
                     continue  # too soon after the previous slice: skip this source this run
             except ValueError:
                 pass
-        start = now - timedelta(days=BACKFILL_DAYS)
+        end = now
         raw = db.get_setting(BACKFILL_PREFIX + sid)
         if raw:
             try:
-                start = datetime.fromisoformat(raw)
+                end = datetime.fromisoformat(raw)
             except ValueError:
                 pass
-        out[sid] = (start, min(start + _backfill_slice(_slow_level(db, sid)), now))
+        # newest slice first, so the most recent months are covered first
+        out[sid] = (max(end - _backfill_slice(_slow_level(db, sid)), now - timedelta(days=BACKFILL_DAYS)), end)
     return out
 
 
@@ -260,9 +261,9 @@ async def run_discovery_pipeline(
                 continue
             if _slow_level(db, sid) > 0:
                 db.set_setting(BACKFILL_SLOW_PREFIX + sid, str(_slow_level(db, sid) - 1))  # recovered a step
-            if sid in windows and windows[sid][1] < started_at:
-                # more slices to go: next run continues where this one stopped
-                db.set_setting(BACKFILL_PREFIX + sid, windows[sid][1].isoformat())
+            if sid in windows and windows[sid][0] > started_at - timedelta(days=BACKFILL_DAYS):
+                # more slices to go: next run continues further back from where this one stopped
+                db.set_setting(BACKFILL_PREFIX + sid, windows[sid][0].isoformat())
                 db.set_setting(BACKFILL_AT_PREFIX + sid, started_at.isoformat())
             else:
                 db.set_setting(LAST_CRAWL_PREFIX + sid, started_at.isoformat())
