@@ -150,6 +150,7 @@ SOURCE_PROVIDES: dict[str, list[str]] = {
     "microns": ["revenue", "capital"],
     "buymicrostartups": ["revenue", "capital"],
     "appacquire": ["revenue", "capital"],
+    "trustmrr": ["revenue", "capital"],
 }
 
 # Heuristic formula of each hypothesis and the inputs it has a term for. `default` says whether

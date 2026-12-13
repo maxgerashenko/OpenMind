@@ -163,3 +163,15 @@ def test_reviews_input_is_filled_from_review_signals():
     # HN has no review data, so it never provides the input
     hn = RawSignal(source=SourceType.HACKER_NEWS, external_id="2", title="t", body="b", url="u", metadata=meta)
     assert "reviews" not in {i for i, _, _ in compute_signal_inputs(hn)}
+
+
+@pytest.mark.asyncio
+async def test_apple_reviews_of_one_app_survive_url_dedupe():
+    from openmind.discovery import deduplicate_signals
+
+    same_link = {"link": {"attributes": {"href": "https://itunes.apple.com/us/review?id=111&type=Purple%20Software"}}}
+    feed = {"feed": {"entry": [{**_entry(f"r{i}", 1, "Exporting invoices is broken for me every week"), **same_link} for i in range(3)]}}
+    transport = _transport({"itunes.apple.com/search": APPLE_SEARCH, "customerreviews": feed})
+    async with httpx.AsyncClient(transport=transport) as client:
+        sigs = await AppleReviewsCrawler("ua").crawl(client, "q", config={"search_terms": ["x"], "review_pages": 1})
+    assert len(deduplicate_signals(sigs)) == 3

@@ -309,6 +309,7 @@ table.rank.two tr.r3 td.heat{border-radius:4px;font-size:.85rem}
 .bkt{height:6px;border-radius:99px;background:var(--sunk);border:1px solid var(--line);position:relative;overflow:hidden}
 .bkt i{position:absolute;right:0;top:0;bottom:0;background:var(--c-source);border-radius:99px}
 .bkl{display:flex;justify-content:space-between;gap:.5rem;font-size:.72rem;color:var(--muted);margin-top:.2rem}
+.bkf.tot .bkt i{right:auto;left:0}
 .bkf.wide .bkt{height:10px}.bkf.wide .bkl{font-size:.78rem}
 /* Tidy layout sits first in the sticky header, top-left, and stays put while the canvas scrolls */
 .consts .tidy{flex:none;margin-right:.5rem}

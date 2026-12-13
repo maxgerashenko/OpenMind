@@ -115,7 +115,7 @@ test("GET /api/flow returns the whole canvas graph", async () => {
   assert.deepEqual([reviews.status, reviews.enabled, reviews.signals_with_value], ["collected", true, 0]);
   assert.deepEqual(reviews.provided_by, ["applereviews", "wordpressreviews"]);
   assert.equal(body.inputs.find(i => i.id === "revenue").signals_with_value, 1);
-  assert.deepEqual(body.inputs.find(i => i.id === "revenue").provided_by, ["empireflippers", "microns", "buymicrostartups", "appacquire"]);
+  assert.deepEqual(body.inputs.find(i => i.id === "revenue").provided_by, ["empireflippers", "microns", "buymicrostartups", "appacquire", "trustmrr"]);
   assert.equal(body.hypotheses.filter(h => !h.is_custom).length, 8);
   assert.deepEqual(body.hypotheses.filter(h => h.is_custom).map(h => h.id), ["custom_fresh_demand", "custom_real_user_voice", "custom_repeat_pain"]);
   const pay = body.hypotheses.find(h => h.id === "willingness_to_pay");
@@ -439,4 +439,15 @@ test("GET /api/flow exposes backfill per source", async () => {
   assert.equal(by.microns.applies, false);
   const flags = Object.fromEntries(body.sources.map(s => [s.id, s.supports_history]));
   assert.equal(flags.hackernews, true); assert.equal(flags.microns, false);
+});
+
+test("estimated total bar fills collected / total for sources without history", async () => {
+  const { totalProgress } = await import("../src/flow.js");
+  const get = o => ({ get: k => o[k] });
+  assert.equal(totalProgress("businessesforsale", 41, get({})).percent, 49);
+  assert.equal(totalProgress("businessesforsale", 41, get({})).origin, "default");
+  assert.equal(totalProgress("businessesforsale", 80, get({ "estimated_total:businessesforsale": "100" })).percent, 80);
+  assert.equal(totalProgress("empireflippers", 500, get({})).percent, 100);
+  assert.equal(totalProgress("web", 5, get({})).applies, false);
+  assert.equal(totalProgress("hackernews", 5, get({ "estimated_total:hackernews": "10" })).applies, false);
 });

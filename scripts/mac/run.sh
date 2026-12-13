@@ -13,6 +13,7 @@ kc() { security find-generic-password -a "$USER" -s "openmind-$1" -w 2>/dev/null
 export OPENMIND_RUNNER_KEY="$(kc runner-key)"
 export OPENMIND_TRIGGER_KEY="$(kc trigger-key)"
 v="$(kc reddit-client-secret)"; [ -n "$v" ] && export OPENMIND_REDDIT_CLIENT_SECRET="$v"
+v="$(kc trustmrr-api-key)"; [ -n "$v" ] && export OPENMIND_TRUSTMRR_API_KEY="$v"
 v="$(kc claude-oauth-token)"; [ -n "$v" ] && export CLAUDE_CODE_OAUTH_TOKEN="$v"
 
 cd "$REPO" || exit 1

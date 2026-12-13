@@ -294,6 +294,7 @@ async def run_discovery_pipeline(
             reddit_client_id=cfg.reddit_client_id,
             reddit_client_secret=cfg.reddit_client_secret,
             reddit_user_agent=cfg.reddit_user_agent,
+            trustmrr_api_key=cfg.trustmrr_api_key,
         )
         source_report = _flag_silent_sources(source_report, db, set(BACKFILL_SOURCES))
         signals, source_report = _drop_older_than_cutoff(signals, source_report, since, {k: b for k, (_, b) in windows.items()})
