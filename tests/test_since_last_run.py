@@ -40,10 +40,10 @@ def test_first_run_backfills_a_year_in_slices(tmp_path):
     _, c = _run(db, [])
     cfg = c.config_seen
     span = datetime.fromisoformat(cfg["until"]) - datetime.fromisoformat(cfg["since"])
-    assert span == timedelta(days=30)
+    assert span == timedelta(days=7)  # one week per slice
     assert db.get_setting("last_crawl:hackernews") is None  # still backfilling
     assert db.get_setting("backfill_to:hackernews") == cfg["since"]  # newest slice first
-    # a second try inside 15 minutes is skipped: the crawler is not called at all
+    # a second try inside the hourly gap is skipped: the crawler is not called at all
     _, skipped = _run(db, [])
     assert skipped.config_seen is None
     db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat())
@@ -120,13 +120,13 @@ def test_rate_limit_slows_the_backfill(tmp_path):
                                        crawlers={SourceType.HACKER_NEWS: Limited([])}))
     assert db.get_setting("backfill_slow:hackernews") == "1"
     assert db.get_setting("backfill_to:hackernews") is None  # same slice is retried
-    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat())
+    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(minutes=60)).isoformat())
     _, c = _run(db, [])
-    assert c is not None and c.config_seen is None  # 20 min is inside the doubled 30 min gap
-    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat())
+    assert c is not None and c.config_seen is None  # 60 min is inside the doubled 110 min gap
+    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(minutes=150)).isoformat())
     _, c = _run(db, [])
     span = datetime.fromisoformat(c.config_seen["until"]) - datetime.fromisoformat(c.config_seen["since"])
-    assert span == timedelta(days=15)
+    assert span == timedelta(days=3)
 
 
 def test_rate_limit_on_a_normal_update_is_remembered_per_source(tmp_path):
@@ -152,9 +152,9 @@ def test_backfill_pace_helpers(tmp_path):
 
     db = Database(tmp_path / "t.db")
     assert backfill_pending(db, ["hackernews", "reddit"]) == ["hackernews"]
-    assert backfill_wait_seconds(db, ["hackernews"]) == 15 * 60
+    assert backfill_wait_seconds(db, ["hackernews"]) == 55 * 60
     db.set_setting("backfill_slow:hackernews", "2")
-    assert backfill_wait_seconds(db, ["hackernews"]) == 60 * 60
+    assert backfill_wait_seconds(db, ["hackernews"]) == 220 * 60
     db.set_setting("last_crawl:hackernews", "2026-01-01T00:00:00+00:00")
     assert backfill_pending(db, ["hackernews"]) == []
 

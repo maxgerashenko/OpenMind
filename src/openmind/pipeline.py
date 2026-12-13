@@ -90,9 +90,9 @@ def _since_map(request: CrawlRequest, db: Database) -> dict[str, datetime]:
 # one slice per run, so no site sees a year of requests at once.
 BACKFILL_PREFIX = "backfill_to:"  # backfill runs newest to oldest: this is the oldest moment covered so far
 BACKFILL_DAYS = 183  # about 6 months
-BACKFILL_SLICE_DAYS = 30
+BACKFILL_SLICE_DAYS = 7  # one week per slice
 BACKFILL_SOURCES = {"hackernews"}
-BACKFILL_MIN_GAP = timedelta(minutes=15)  # between two backfill slices of a source (doubles per back-off level)
+BACKFILL_MIN_GAP = timedelta(minutes=55)  # between two slices of a source: one per hour, with slack for the run time (doubles per back-off level)
 BACKFILL_DELAY = 3.0  # seconds between requests to one host while backfilling ...
 BACKFILL_JITTER = 42.0  # ... plus up to this much random: 3 to 45 s (both double per back-off level)
 BACKFILL_AT_PREFIX = "backfill_at:"
@@ -109,12 +109,12 @@ def _slow_level(db: Database, sid: str) -> int:
 
 
 def _backfill_gap(level: int) -> timedelta:
-    """15 min normally; doubles per back-off level (30 min, 1 h, 2 h, 4 h)."""
+    """55 min normally (one slice an hour); doubles per back-off level (110 min, 3.7 h, 7.3 h, 14.7 h)."""
     return BACKFILL_MIN_GAP * (2 ** level)
 
 
 def _backfill_slice(level: int) -> timedelta:
-    """30 days normally; halves per back-off level (15, 7, 3, 1 days)."""
+    """7 days normally; halves per back-off level (3, 1, 1, 1 days)."""
     return timedelta(days=max(1, BACKFILL_SLICE_DAYS // (2 ** level)))
 
 
