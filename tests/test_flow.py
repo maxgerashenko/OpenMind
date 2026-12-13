@@ -67,10 +67,13 @@ def test_flow_only_uses_the_eight_criteria_and_known_inputs():
 
 
 def test_money_mentions():
-    assert money_mentions("I pay $40/mo today, would pay $1,200 per year or $2.5k. No 40 dollars.") == [
+    assert money_mentions("I pay $40/mo today, would pay $1,200 per year or $2.5k. In 2024 we shipped.") == [
         "$40/mo", "$1,200 per year", "$2.5k",
     ]
     assert money_mentions("no prices here, just $ signs and a$b") == []
+    assert money_mentions("we pay 40 dollars a month, maybe 15 bucks or 20 USD") == [
+        "40 dollars a month", "15 bucks", "20 USD",
+    ]
 
 
 def test_signal_inputs_for_a_post():
@@ -88,9 +91,11 @@ def test_signal_inputs_do_not_invent_what_a_source_lacks():
     # RSS has no votes or comments: those inputs are absent, not zero.
     rss = {i for i, _, _ in compute_signal_inputs(_post(source=SourceType.RSS))}
     assert "upvotes" not in rss and "comments" not in rss and "pain_words" in rss
-    # An interview only carries dollar amounts.
+    # Prices are read from user posts only: not from interviews, and not from promo posts.
     pod = _post(source=SourceType.PODCAST, metadata={"signal_kind": SignalKind.INTERVIEW})
-    assert [i for i, _, _ in compute_signal_inputs(pod)] == ["money_mentioned"]
+    assert compute_signal_inputs(pod) == []
+    promo = _post(title="Show HN: my tool, $20/mo")
+    assert "money_mentioned" not in {i for i, _, _ in compute_signal_inputs(promo)}
 
 
 def test_signal_inputs_for_listings():

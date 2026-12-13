@@ -131,7 +131,7 @@
     },
     {
       "formula": "4.8 + 0.75 × budget words (max +4.2)",
-      "formula_detail": "Optional: +0.5 when a linked post mentions a dollar amount.",
+      "formula_detail": "Optional: +0.5 when a linked user post mentions a price.",
       "id": "willingness_to_pay",
       "name": "Willingness to Pay & Budget",
       "terms": [
@@ -142,7 +142,7 @@
         },
         {
           "default": false,
-          "effect": "+0.5 if any dollar amount is mentioned",
+          "effect": "+0.5 if a user post mentions a price",
           "input": "money_mentioned"
         }
       ]
@@ -188,7 +188,7 @@
     },
     {
       "formula": "6.6 + 0.8 if 2 or more budget words",
-      "formula_detail": "Optional: +0.3 when a linked post mentions a dollar amount.",
+      "formula_detail": "Optional: +0.3 when a linked user post mentions a price.",
       "id": "time_to_revenue",
       "name": "Time to First Dollar",
       "terms": [
@@ -199,7 +199,7 @@
         },
         {
           "default": false,
-          "effect": "+0.3 if any dollar amount is mentioned",
+          "effect": "+0.3 if a user post mentions a price",
           "input": "money_mentioned"
         }
       ]
@@ -307,21 +307,18 @@
       "unit": "name"
     },
     {
-      "description": "Dollar amounts people write in the post: what they pay today or would pay.",
+      "description": "How many prices or dollar amounts real users write in their posts: what they pay today or would pay. Posts from sellers promoting their own product are not counted.",
       "id": "money_mentioned",
-      "label": "$ mentioned",
-      "note": "Collected for every post. Its two formula terms are off until you connect them.",
+      "label": "Price mentions",
+      "note": "Its two formula terms are off until you connect them. Most posts name no price, so zero is normal.",
       "per_idea": true,
       "provided_by": [
         "hackernews",
-        "reddit",
-        "web",
-        "rss",
-        "podcast"
+        "reddit"
       ],
-      "read_from": "post title and text",
+      "read_from": "title and text of user posts (Hacker News, Reddit); promo posts skipped",
       "status": "collected",
-      "unit": "dollar amounts"
+      "unit": "price mentions"
     },
     {
       "description": "Whether a post reads like a real user asking or complaining (+1), a seller promoting their own product (-1), or neither (0). Averaged over the posts behind an idea.",
@@ -436,9 +433,9 @@
     "hackernews": [
       "pain_words",
       "budget_words",
-      "money_mentioned",
       "post_type",
       "threads",
+      "money_mentioned",
       "upvotes",
       "comments",
       "community",
@@ -448,15 +445,13 @@
       "revenue",
       "capital"
     ],
-    "podcast": [
-      "money_mentioned"
-    ],
+    "podcast": [],
     "reddit": [
       "pain_words",
       "budget_words",
-      "money_mentioned",
       "post_type",
       "threads",
+      "money_mentioned",
       "upvotes",
       "comments",
       "community",
@@ -465,7 +460,6 @@
     "rss": [
       "pain_words",
       "budget_words",
-      "money_mentioned",
       "post_type",
       "threads",
       "community"
@@ -473,7 +467,6 @@
     "web": [
       "pain_words",
       "budget_words",
-      "money_mentioned",
       "post_type",
       "threads",
       "community"

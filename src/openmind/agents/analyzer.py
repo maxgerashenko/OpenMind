@@ -11,6 +11,7 @@ from openmind.models import (
     CriterionScore,
     PainPoint,
     RawSignal,
+    SignalKind,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,13 +103,15 @@ B2B_BUDGET_KEYWORDS = {
 
 
 _MONEY_RE = re.compile(
-    r"(?<![\w$])\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kKmM]|bn)\b)?"
-    r"(?:\s?(?:/|per|a)\s?(?:mo|month|yr|year|user|seat|hr|hour|week|day)\b)?"
+    r"(?:(?<![\w$])\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kKmM]|bn)\b)?"
+    r"|(?<![\w$.,])\d[\d,]*(?:\.\d+)?\s?(?:dollars|bucks|usd)\b)"
+    r"(?:\s?(?:/|per|a)\s?(?:mo|month|yr|year|user|seat|hr|hour|week|day)\b)?",
+    re.IGNORECASE,
 )
 
 
 def money_mentions(text: str) -> list[str]:
-    """Dollar amounts written in the text, in order, e.g. ['$40/mo', '$1,200']."""
+    """Price mentions written in the text, in order, e.g. ['$40/mo', '$1,200', '40 dollars']."""
     return [re.sub(r"\s+", " ", m.group(0)).strip() for m in _MONEY_RE.finditer(text or "")]
 
 
@@ -454,7 +457,13 @@ def _heuristic_synthesize_ideas(
             if linked_sigs
             else 5.0
         )
-        has_money = bool(money_mentions(" ".join(f"{s.title} {s.body}" for s in linked_sigs)))
+        has_money = bool(
+            money_mentions(
+                " ".join(
+                    f"{s.title} {s.body}" for s in linked_sigs if s.metadata.get("signal_kind") != SignalKind.PROMO
+                )
+            )
+        )
 
         wtp_hits = b2b_hits if on("willingness_to_pay", "budget_words") else 0
         ttr_hits = b2b_hits if on("time_to_revenue", "budget_words") else 0
