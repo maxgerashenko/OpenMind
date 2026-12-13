@@ -356,12 +356,8 @@ function inputState(x) {
 // right, so 5% means only the most recent days are collected and 100% is the full 6 months.
 function backfillBar(x, big) {
   const b = x.backfill;
-  if (!b || !b.applies) {
-    // No date search: nothing to backfill. A muted full bar says "takes what is there now", an empty one "collects nothing".
-    const none = !x.has_crawler, label = none ? "No crawler yet" : "No backfill (no date search)";
-    return h("div", { class: "bkf na" + (none ? " nocrawl" : "") + (big ? " wide" : ""), title: label },
-      h("div", { class: "bkt" }, h("i", { style: `width:${none ? 0 : 100}%` })), h("div", { class: "bkl" }, h("span", {}, label)));
-  }
+  // Sources that cannot go back in history (no date search) have nothing to backfill: no bar at all.
+  if (!x.supports_history || !b || !b.applies) return null;
   const label = b.state === "done" ? "6 months collected" : b.state === "not_started" ? "Backfill not started" : `Backfill ${b.percent}% of 6 months`;
   return h("div", { class: "bkf" + (b.state === "done" ? " done" : "") + (big ? " wide" : ""), title: label + (b.covered_back_to && b.state !== "done" ? ", back to " + fmtDate(b.covered_back_to) : "") },
     h("div", { class: "bkt" }, h("i", { style: `width:${b.percent}%` })),
@@ -504,7 +500,7 @@ function Pane() {
     const lr = x.last_run;
     return h("aside", { class: "pane" }, head("Source", x.name), h("p", { class: "sub" }, x.description),
       h("div", { class: "kvs" }, kv("Status", x.enabled ? "Active" : "Not active"), kv("Signals", num(x.signals)), kv("Last crawl", fmtDate(x.last_crawled_at)), kv("Id", x.id)),
-      h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.backfill && x.backfill.applies ? "Fills from today back to 6 months ago, one week at a time, overnight." : x.has_crawler ? "Only Hacker News can be searched by date, so this source collects just what is new." : "No crawler exists for this source yet.")),
+      h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.supports_history ? "Fills from today back to 6 months ago, one week at a time, overnight." : x.has_crawler ? "No history: this source only gives what is there now." : "No crawler exists for this source yet.")),
       (() => { const f = healthFlags(lr); return f ? h("div", {}, h("h3", {}, "Health, last run"),
         h("div", { class: "kvs" }, kv("Posts returned", num(f.returned)), kv("With dates", f.returned ? f.d + "%" : "–"), kv("With engagement", f.returned ? f.e + "%" : "–")),
         h("p", {}, healthPills(f))) : null; })(),
