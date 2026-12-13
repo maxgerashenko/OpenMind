@@ -43,7 +43,7 @@ def test_first_run_backfills_a_year_in_slices(tmp_path):
     assert span == timedelta(days=30)
     assert db.get_setting("last_crawl:hackernews") is None  # still backfilling
     assert db.get_setting("backfill_from:hackernews") == cfg["until"]
-    # a second try inside 3 hours is skipped: the crawler is not called at all
+    # a second try inside 15 minutes is skipped: the crawler is not called at all
     _, skipped = _run(db, [])
     assert skipped.config_seen is None
     db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat())
@@ -120,10 +120,10 @@ def test_rate_limit_slows_the_backfill(tmp_path):
                                        crawlers={SourceType.HACKER_NEWS: Limited([])}))
     assert db.get_setting("backfill_slow:hackernews") == "1"
     assert db.get_setting("backfill_from:hackernews") is None  # same slice is retried
-    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat())
+    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat())
     _, c = _run(db, [])
-    assert c is not None and c.config_seen is None  # 4 h is inside the doubled 6 h gap
-    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(hours=7)).isoformat())
+    assert c is not None and c.config_seen is None  # 20 min is inside the doubled 30 min gap
+    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat())
     _, c = _run(db, [])
     span = datetime.fromisoformat(c.config_seen["until"]) - datetime.fromisoformat(c.config_seen["since"])
     assert span == timedelta(days=15)
@@ -144,4 +144,16 @@ def test_rate_limit_on_a_normal_update_is_remembered_per_source(tmp_path):
     assert db.get_setting("backfill_slow:hackernews") == "1"
     assert db.get_setting("last_crawl:hackernews") == t0  # same "since" is retried
     _, c = _run(db, [])
-    assert c.config_seen is None  # still waiting (6 h)
+    assert c.config_seen is None  # still waiting (30 min)
+
+
+def test_backfill_pace_helpers(tmp_path):
+    from openmind.pipeline import backfill_pending, backfill_wait_seconds
+
+    db = Database(tmp_path / "t.db")
+    assert backfill_pending(db, ["hackernews", "reddit"]) == ["hackernews"]
+    assert backfill_wait_seconds(db, ["hackernews"]) == 15 * 60
+    db.set_setting("backfill_slow:hackernews", "2")
+    assert backfill_wait_seconds(db, ["hackernews"]) == 60 * 60
+    db.set_setting("last_crawl:hackernews", "2026-01-01T00:00:00+00:00")
+    assert backfill_pending(db, ["hackernews"]) == []

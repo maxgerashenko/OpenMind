@@ -58,7 +58,9 @@ BACKFILL_PREFIX = "backfill_from:"
 BACKFILL_DAYS = 183  # about 6 months
 BACKFILL_SLICE_DAYS = 30
 BACKFILL_SOURCES = {"hackernews"}
-BACKFILL_MIN_GAP = timedelta(hours=3)  # at least this long between two backfill slices of a source
+BACKFILL_MIN_GAP = timedelta(minutes=15)  # between two backfill slices of a source (doubles per back-off level)
+BACKFILL_DELAY = 3.0  # seconds between requests to one host while backfilling ...
+BACKFILL_JITTER = 42.0  # ... plus up to this much random: 3 to 45 s (both double per back-off level)
 BACKFILL_AT_PREFIX = "backfill_at:"
 BACKFILL_SLOW_PREFIX = "backfill_slow:"  # back-off level after rate limiting: 0 = normal
 BACKFILL_MAX_SLOW = 4
@@ -73,13 +75,26 @@ def _slow_level(db: Database, sid: str) -> int:
 
 
 def _backfill_gap(level: int) -> timedelta:
-    """3 h normally; doubles per back-off level (6 h, 12 h, 24 h, 48 h)."""
+    """15 min normally; doubles per back-off level (30 min, 1 h, 2 h, 4 h)."""
     return BACKFILL_MIN_GAP * (2 ** level)
 
 
 def _backfill_slice(level: int) -> timedelta:
     """30 days normally; halves per back-off level (15, 7, 3, 1 days)."""
     return timedelta(days=max(1, BACKFILL_SLICE_DAYS // (2 ** level)))
+
+
+def backfill_pending(db: Database, source_ids: list[str]) -> list[str]:
+    """Backfill sources that still have slices to crawl."""
+    return [i for i in source_ids if i in BACKFILL_SOURCES and not db.get_setting(LAST_CRAWL_PREFIX + i)]
+
+
+def backfill_wait_seconds(db: Database, source_ids: list[str]) -> float:
+    """How long to wait before the next slice: the longest per-source gap."""
+    return max(
+        (_backfill_gap(_slow_level(db, i)).total_seconds() for i in source_ids if i in BACKFILL_SOURCES),
+        default=BACKFILL_MIN_GAP.total_seconds(),
+    )
 
 
 def _in_gap(db: Database, sid: str, now: datetime) -> bool:
@@ -205,7 +220,12 @@ async def run_discovery_pipeline(
             request=request,
             user_agent=cfg.user_agent,
             timeout=cfg.request_timeout,
-            request_delay=cfg.request_delay,
+            request_delay=max(
+                [cfg.request_delay] + [BACKFILL_DELAY * 2 ** _slow_level(db, k) for k in windows]
+            ),
+            request_jitter=(
+                max(BACKFILL_JITTER * 2 ** _slow_level(db, k) for k in windows) if windows else None
+            ),
             crawlers=crawlers,
             reddit_client_id=cfg.reddit_client_id,
             reddit_client_secret=cfg.reddit_client_secret,

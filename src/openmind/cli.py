@@ -25,6 +25,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser(
+        "backfill",
+        help="Crawl the 6-month history of new sources, one slice every 15 min, slowing down if rate-limited",
+    )
     crawl_p = sub.add_parser("crawl", help="Crawl sources, save data, and validate ideas")
     crawl_p.add_argument(
         "query",
@@ -199,6 +203,28 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     settings = get_settings()
     db = Database.from_settings(settings)
+
+    if args.command == "backfill":
+        import time
+
+        from openmind.pipeline import backfill_pending, backfill_wait_seconds
+
+        ids = [s.id for s in db.list_sources() if s.enabled]
+        for n in range(1, 41):  # hard stop: 40 slices
+            pending = backfill_pending(db, ids)
+            if not pending:
+                print("Backfill done: every source is on daily updates.")
+                return 0
+            print(f"Backfill slice {n}: {', '.join(pending)}")
+            crawl_args = build_parser().parse_args(["crawl", "--sources", *pending])
+            code, _ = _run_crawl(crawl_args, db, settings)
+            if code:
+                return code
+            wait = backfill_wait_seconds(db, pending)
+            if backfill_pending(db, ids):
+                print(f"Waiting {wait / 60:.0f} min before the next slice.")
+                time.sleep(wait)
+        return 0
 
     if args.command == "criteria":
         for c in list_criteria():
