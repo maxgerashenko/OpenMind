@@ -70,3 +70,23 @@ def test_raw_signals_upload_before_scoring_and_results_after(tmp_path):
     assert order == ["raw"] and all(b["run_id"] == run.id for b in posts)
     final = [r for b in posts for r in b["tables"].get("runs", [])][-1]
     assert final["status"] == "completed" and final["idea_count"] >= 1
+
+
+def test_crawl_state_round_trips_between_worker_and_the_local_crawl(tmp_path):
+    from openmind.runnerapi import push_crawl_state
+
+    log = []
+    c = RunnerClient("https://w", "secret-key", client=httpx.Client(transport=httpx.MockTransport(fake_worker(log))))
+    local = Database(tmp_path / "run.db")
+    seed_local(local, {"crawl_state": [{"key": "backfill_to:hackernews", "value": "A"}]})
+    assert local.get_setting("backfill_to:hackernews") == "A"
+    local.set_setting("backfill_to:hackernews", "B")       # changed by the crawl
+    local.set_setting("last_crawl:reddit", "C")            # new
+    local.set_setting("crawl_query", "not state")
+    assert push_crawl_state(c, local, {"backfill_to:hackernews": "A"}) == 2
+    puts = {p: b for m, p, b in log if m == "PUT"}
+    assert puts == {
+        "/api/runner/settings/backfill_to:hackernews": {"value": "B"},
+        "/api/runner/settings/last_crawl:reddit": {"value": "C"},
+    }
+    assert push_crawl_state(c, local, {"backfill_to:hackernews": "B", "last_crawl:reddit": "C"}) == 0

@@ -172,7 +172,9 @@ def _mac_parts(settings):
     """The Worker API client and the crawl function the Mac uses (local temp DB, then upload)."""
     import tempfile
 
-    from openmind.runnerapi import RAW_TABLES, RESULT_TABLES, RunnerClient, seed_local, upload
+    from openmind.runnerapi import (
+        RAW_TABLES, RESULT_TABLES, RunnerClient, push_crawl_state, seed_local, upload,
+    )
 
     client = RunnerClient(settings.runner_url, settings.runner_key)
 
@@ -180,7 +182,9 @@ def _mac_parts(settings):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "run.db"
             local = Database(path)
-            seed_local(local, client.config())
+            cfg = client.config()
+            seed_local(local, cfg)
+            before = {r["key"]: r["value"] for r in cfg.get("crawl_state") or []}
             if isinstance(query, list):  # backfill: only these sources
                 crawl_args = build_parser().parse_args(["crawl", "--sources", *query])
             else:
@@ -199,6 +203,7 @@ def _mac_parts(settings):
                 rid = getattr(rid, "id", rid)
                 if rid:
                     upload(client, path, rid, ["runs"] if "run_id" not in state else RESULT_TABLES)
+                push_crawl_state(client, local, before)  # last crawl time, backfill position and pace
             if code:
                 raise RuntimeError(f"crawl exited with code {code}")
             return run_id

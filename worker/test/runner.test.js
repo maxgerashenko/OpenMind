@@ -79,3 +79,14 @@ test("ingest refuses other runs, unknown tables/columns and bad values", async (
   assert.equal((await t.call("POST", "/api/runner/ingest", { run_id: "bad id;", tables: {} })).status, 400);
   assert.equal(t.sqlite.prepare("SELECT COUNT(*) n FROM runs").get().n, 0);
 });
+
+test("crawl state keys (per source) can be read, written and come with the config", async () => {
+  const t = setup();
+  assert.equal((await t.call("GET", "/api/runner/settings/last_crawl:hackernews")).status, 200);
+  assert.deepEqual(await (await t.call("GET", "/api/runner/settings/backfill_to:hackernews")).json(), { value: null });
+  assert.equal((await t.call("PUT", "/api/runner/settings/backfill_to:hackernews", { value: "2026-12-06T00:00:00+00:00" })).status, 200);
+  assert.equal((await t.call("GET", "/api/runner/settings/last_crawl:Bad Source")).status, 404);
+  assert.equal((await t.call("PUT", "/api/runner/settings/crawl_query:x", { value: "x" })).status, 404);
+  const cfg = await (await t.call("GET", "/api/runner/config")).json();
+  assert.deepEqual(cfg.crawl_state, [{ key: "backfill_to:hackernews", value: "2026-12-06T00:00:00+00:00" }]);
+});
