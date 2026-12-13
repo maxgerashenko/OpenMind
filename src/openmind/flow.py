@@ -78,10 +78,11 @@ INPUTS: list[InputDef] = [
         read_from="subreddit, forum or site of the post",
     ),
     InputDef(
-        id="money_mentioned", label="$ mentioned", unit="dollar amounts",
-        description="Dollar amounts people write in the post: what they pay today or would pay.",
-        read_from="post title and text",
-        note="Collected for every post. Its two formula terms are off until you connect them.",
+        id="money_mentioned", label="Price mentions", unit="price mentions",
+        description="How many prices or dollar amounts real users write in their posts: what they pay "
+                    "today or would pay. Posts from sellers promoting their own product are not counted.",
+        read_from="title and text of user posts (Hacker News, Reddit); promo posts skipped",
+        note="Its two formula terms are off until you connect them. Most posts name no price, so zero is normal.",
     ),
     InputDef(
         id="post_type", label="Post type", unit="-1 promo, 0 unclear, +1 user",
@@ -128,13 +129,15 @@ INPUTS: list[InputDef] = [
 INPUTS_BY_ID: dict[str, InputDef] = {i.id: i for i in INPUTS}
 
 # What each crawler can deliver. A source added in the UI without a crawler provides nothing.
-_POST = ["pain_words", "budget_words", "money_mentioned", "post_type", "threads"]
+_POST = ["pain_words", "budget_words", "post_type", "threads"]
 SOURCE_PROVIDES: dict[str, list[str]] = {
-    "hackernews": _POST + ["upvotes", "comments", "community", "post_age_years"],
-    "reddit": _POST + ["upvotes", "comments", "community", "post_age_years"],
+    # Price mentions are read only where people write as users (HN and Reddit), never from
+    # podcasts, feeds or reviews.
+    "hackernews": _POST + ["money_mentioned", "upvotes", "comments", "community", "post_age_years"],
+    "reddit": _POST + ["money_mentioned", "upvotes", "comments", "community", "post_age_years"],
     "web": _POST + ["community"],
     "rss": _POST + ["community"],
-    "podcast": ["money_mentioned"],
+    "podcast": [],
     # Low-star app/plugin reviews: real user voice. "$ mentioned" is deliberately not listed.
     "applereviews": ["pain_words", "budget_words", "community", "post_age_years"],
     "wordpressreviews": ["pain_words", "budget_words", "community", "post_age_years"],
@@ -167,10 +170,10 @@ HYPOTHESIS_FORMULAS: dict[str, dict[str, Any]] = {
     },
     "willingness_to_pay": {
         "formula": "4.8 + 0.75 × budget words (max +4.2)",
-        "detail": "Optional: +0.5 when a linked post mentions a dollar amount.",
+        "detail": "Optional: +0.5 when a linked user post mentions a price.",
         "terms": [
             {"input": "budget_words", "effect": "+0.75 per budget word, max +4.2", "default": True},
-            {"input": "money_mentioned", "effect": "+0.5 if any dollar amount is mentioned", "default": False},
+            {"input": "money_mentioned", "effect": "+0.5 if a user post mentions a price", "default": False},
         ],
     },
     "competition_moat": {
@@ -196,10 +199,10 @@ HYPOTHESIS_FORMULAS: dict[str, dict[str, Any]] = {
     },
     "time_to_revenue": {
         "formula": "6.6 + 0.8 if 2 or more budget words",
-        "detail": "Optional: +0.3 when a linked post mentions a dollar amount.",
+        "detail": "Optional: +0.3 when a linked user post mentions a price.",
         "terms": [
             {"input": "budget_words", "effect": "+0.8 at 2 or more budget words", "default": True},
-            {"input": "money_mentioned", "effect": "+0.3 if any dollar amount is mentioned", "default": False},
+            {"input": "money_mentioned", "effect": "+0.3 if a user post mentions a price", "default": False},
         ],
     },
     "retention_potential": {
@@ -442,6 +445,11 @@ def classify_post(title: str) -> tuple[int, str]:
     return 0, "unclear"
 
 
+def _is_promo(signal: RawSignal) -> bool:
+    """A maker promoting their own product: not user voice, so its prices are not demand."""
+    return signal.metadata.get("signal_kind") == SignalKind.PROMO or classify_post(signal.title)[1] == "promo"
+
+
 def _age_years(signal: RawSignal) -> float | None:
     if signal.published_at is None:
         return None
@@ -502,7 +510,7 @@ def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, st
         out.append(("comments", float(signal.comment_count), ""))
     if "community" in provides and signal.community:
         out.append(("community", 1.0, signal.community))
-    if "money_mentioned" in provides:
+    if "money_mentioned" in provides and not _is_promo(signal):
         amounts = money_mentions(text)
         out.append(("money_mentioned", float(len(amounts)), ", ".join(amounts[:10])))
     if "post_type" in provides:
@@ -537,7 +545,7 @@ def compute_idea_inputs(
         out.append(("comments", round(sum(s.comment_count for s in linked_signals) / n, 2), f"average of {n} post(s)"))
     communities = sorted({s.community for s in linked_signals if s.community})
     out.append(("community", float(len(communities)), ", ".join(communities)))
-    amounts = money_mentions(" ".join(f"{s.title} {s.body}" for s in linked_signals))
+    amounts = money_mentions(" ".join(f"{s.title} {s.body}" for s in linked_signals if not _is_promo(s)))
     out.append(("money_mentioned", float(len(amounts)), ", ".join(amounts[:10])))
     if linked_signals:
         kinds = [classify_post(s.title) for s in linked_signals]
