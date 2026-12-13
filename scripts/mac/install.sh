@@ -31,6 +31,9 @@ fi
 if ! security find-generic-password -a "$USER" -s openmind-reddit-client-secret >/dev/null 2>&1; then
   save reddit-client-secret "$(ask 'OpenMind (optional): Reddit app client secret. Skip to leave Reddit off.')"
 fi
+if ! security find-generic-password -a "$USER" -s openmind-trustmrr-api-key >/dev/null 2>&1; then
+  save trustmrr-api-key "$(ask 'OpenMind (optional): TrustMRR API key (starts with tmrr_). Skip to leave TrustMRR off.')"
+fi
 if ! security find-generic-password -a "$USER" -s openmind-claude-oauth-token >/dev/null 2>&1; then
   save claude-oauth-token "$(ask 'OpenMind (optional): Claude Code token from `claude setup-token`. Skip to use your normal Claude login.')"
 fi

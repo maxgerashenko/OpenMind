@@ -377,7 +377,8 @@
       "provided_by": [
         "empireflippers",
         "microns",
-        "buymicrostartups"
+        "buymicrostartups",
+        "trustmrr"
       ],
       "read_from": "marketplace listings (trailing-12-month revenue is divided by 12)",
       "status": "collected",
@@ -392,7 +393,8 @@
       "provided_by": [
         "empireflippers",
         "microns",
-        "buymicrostartups"
+        "buymicrostartups",
+        "trustmrr"
       ],
       "read_from": "marketplace listings",
       "status": "collected",
@@ -463,6 +465,10 @@
       "post_type",
       "threads",
       "community"
+    ],
+    "trustmrr": [
+      "revenue",
+      "capital"
     ],
     "web": [
       "pain_words",

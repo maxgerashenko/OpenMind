@@ -125,6 +125,8 @@ There are three ways to trigger a skill:
 
 **Reddit (official API).** Reddit is read through its OAuth API (app-only, read-only; no scraping). Register an app of type `script` at reddit.com/prefs/apps, then add repo secrets `REDDIT_CLIENT_ID` (the string under the app name) and `REDDIT_CLIENT_SECRET`, and optionally the repo variable `REDDIT_USERNAME` (used in the User-Agent Reddit asks for). Until both secrets exist, the Reddit source shows "Reddit is not connected" in its last-run status instead of failing silently.
 
+**TrustMRR (official API).** TrustMRR's terms forbid scraping its pages, so OpenMind reads it only through its API (`GET /api/v1/startups`, internal research use, never re-published): add the repo secret `TRUSTMRR_API_KEY` (key starting `tmrr_`; locally `OPENMIND_TRUSTMRR_API_KEY`, on the Mac the Keychain item `openmind-trustmrr-api-key`). Small volume by design: each night it reads 100 for-sale startups (10 pages, one request every 7-15 s, under the standard key's 10 a minute), rotating by date, and stops on the first 401/403/429. Without a key the source shows "TrustMRR is not connected".
+
 One-time setup: enable Pages (Settings > Pages > Source: GitHub Actions); add secrets `OPENMIND_D1_ACCOUNT_ID`, `OPENMIND_D1_DATABASE_ID`, `OPENMIND_D1_API_TOKEN`; optionally set the repo variable `OPENMIND_LLM_PROVIDER` (plus a Gemini/OpenAI key secret if not using `heuristic`). If `main` is branch-protected, allow GitHub Actions to push to it.
 
 **Nightly crawl on a Mac (no tunnel):** see `scripts/mac/README.md`. A launchd job runs it at 1:00 AM New York and at login, and the site starts it through a Cloudflare Tunnel, and can use Claude Code (`OPENMIND_LLM_PROVIDER=claude_code`) or a local Ollama model.
