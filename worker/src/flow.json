@@ -429,6 +429,7 @@
       "post_age_years",
       "reviews"
     ],
+    "buildinpublic": [],
     "businessesforsale": [],
     "buymicrostartups": [
       "revenue",
@@ -489,6 +490,7 @@
       "community",
       "post_age_years",
       "reviews"
-    ]
+    ],
+    "ycombinator": []
   }
 }

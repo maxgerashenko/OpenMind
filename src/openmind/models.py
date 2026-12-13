@@ -34,6 +34,9 @@ class SourceType(str, Enum):
     APP_ACQUIRE = "appacquire"
     # Verified-revenue startup directory, read through its official API (key required).
     TRUSTMRR = "trustmrr"
+    # Directories of what founders are building (not pain posts, not for sale).
+    Y_COMBINATOR = "ycombinator"
+    BUILD_IN_PUBLIC = "buildinpublic"
     # Founder-interview podcast episodes (config.rss_urls on the source row).
     PODCAST = "podcast"
     # App reviews: real users complaining about apps/plugins they use (stay ordinary pain signals).
@@ -47,6 +50,7 @@ class SignalKind:
     PAIN = "pain"
     LISTING = "listing"  # a business/app for sale: niche, price, revenue
     INTERVIEW = "interview"  # a founder interview / podcast episode
+    COMPANY = "company"  # an entry in a company directory (Y Combinator): what exists, not for sale
     PROMO = "promo"  # a maker promoting their own product (Show HN, Launch HN, "I built ...")
 
 
