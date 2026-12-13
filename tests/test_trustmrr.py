@@ -108,3 +108,10 @@ def test_excluded_categories_are_dropped():
 
     out = asyncio.run(_run(_crawler(), handler, exclude_categories=["Fintech", "crypto-web3"]))
     assert [s.external_id for s in out] == ["app-3"]
+
+
+def test_start_page_moves_on_within_a_day():
+    c = _crawler()
+    a = c._start_page(10, 14030, date(2026, 12, 13), hour=9)
+    b = c._start_page(10, 14030, date(2026, 12, 13), hour=12)
+    assert a != b and (b - a) % 1403 == 30

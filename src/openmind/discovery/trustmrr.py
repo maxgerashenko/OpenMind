@@ -18,7 +18,7 @@ No key = "TrustMRR is not connected", the same way Reddit behaves without creden
 """
 
 import asyncio
-from datetime import date
+from datetime import date, datetime
 import logging
 import random
 
@@ -55,10 +55,11 @@ class TrustMRRCrawler(BaseCrawler):
         self.api_key = api_key.strip()
         self.sleep = asyncio.sleep  # replaced in tests
 
-    def _start_page(self, pages: int, total: int, today: date | None = None) -> int:
-        """Rotate through the catalogue: each day continues where the previous day's slice ended."""
+    def _start_page(self, pages: int, total: int, today: date | None = None, hour: int = 0) -> int:
+        """Rotate through the catalogue: each day continues where the previous day's slice ended, and
+        `hour` (0 to 23) moves a further slice along so two runs in one day do not repeat each other."""
         all_pages = max(1, -(-total // PAGE_SIZE))
-        return ((today or date.today()).toordinal() * pages) % all_pages + 1
+        return (((today or date.today()).toordinal() * pages) + hour * pages) % all_pages + 1
 
     def to_signal(self, row: dict, query: str) -> RawSignal | None:
         slug = str(row.get("slug") or "").strip()
@@ -144,7 +145,7 @@ class TrustMRRCrawler(BaseCrawler):
         if config.get("on_sale_only"):
             params_extra["onSale"] = "true"
         total = self.DEFAULT_TOTAL
-        page = int(config["start_page"]) if str(config.get("start_page") or "").isdigit() else self._start_page(pages, total)
+        page = int(config["start_page"]) if str(config.get("start_page") or "").isdigit() else self._start_page(pages, total, hour=datetime.now().hour)
         out: list[RawSignal] = []
         seen: set[str] = set()
         visited: set[int] = set()
