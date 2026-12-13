@@ -13,6 +13,7 @@ external id is a hash of the listing URL, so re-crawling the same pages adds not
 """
 
 from hashlib import sha1
+from datetime import datetime
 import json
 import logging
 import re
@@ -445,4 +446,81 @@ class BuyMicroStartupsCrawler(ListingCrawler):
                     verified="Unverified" not in head,
                 )
             )
+        return out
+
+
+class AppAcquireCrawler(ListingCrawler):
+    """AppAcquire.com: iOS and Android apps for sale (robots.txt: Allow /, only /admin and /api disallowed).
+
+    The /apps page is a Next.js page that embeds every listing's record in its payload (about 185),
+    so ONE request returns the whole catalogue: asking price, monthly revenue (with a verified or
+    reported flag), downloads, platform, category and the real creation date. That date becomes
+    published_at, so the since-last-run cutoff works. External id = the site's own listing id, so a
+    renamed or moved listing is still the same row. A 429/403 stops the source and is never retried
+    (see ListingCrawler); the shared PoliteClient already spaces requests to the host.
+    """
+
+    source_type = SourceType.APP_ACQUIRE
+    page_url = "https://appacquire.com/apps"
+    MAX_LISTINGS = 500
+
+    @staticmethod
+    def _payload_records(html: str) -> list[dict]:
+        """Listing records (objects that carry an `appStoreLink`) from the Next.js flight payload."""
+        chunks = []
+        for m in re.finditer(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', html):
+            try:
+                chunks.append(json.loads(m.group(1)))
+            except ValueError:
+                continue
+        blob = "".join(chunks)
+        decoder = json.JSONDecoder()
+        records: dict[str, dict] = {}
+        for m in re.finditer(r'\{"id"\s*:\s*"([^"]+)"', blob):
+            try:
+                obj, _ = decoder.raw_decode(blob, m.start())
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and "appStoreLink" in obj and obj.get("href"):
+                records[str(obj["id"])] = obj
+        return list(records.values())
+
+    @staticmethod
+    def _created(value: object) -> datetime | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    def parse(self, html: str, query: str) -> list[RawSignal]:
+        out: list[RawSignal] = []
+        for rec in self._payload_records(html):
+            title = str(rec.get("title") or "").strip()
+            if not title:
+                continue
+            revenue = rec.get("monthlyRevenue") if isinstance(rec.get("monthlyRevenue"), dict) else {}
+
+            def num(value: object) -> float | None:
+                return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+            created = self._created(rec.get("createdAt"))
+            body = str(rec.get("blurb") or rec.get("searchText") or "").strip()
+            sig = _listing(
+                self.source_type, urljoin("https://appacquire.com", str(rec["href"])), title, body, query,
+                category=rec.get("category"),
+                platform=rec.get("platform"),
+                asking_price=num(rec.get("price")),
+                monthly_revenue=num(revenue.get("value")),
+                revenue_source=revenue.get("source"),
+                verified=bool(rec.get("isVerified")),
+                downloads=rec.get("downloads"),
+                monetization=rec.get("monetization") or None,
+                listing_type=rec.get("listingType"),
+                created=rec.get("createdAt"),
+            )
+            sig.external_id = str(rec["id"])
+            sig.published_at = created
+            out.append(sig)
         return out

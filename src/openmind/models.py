@@ -31,6 +31,7 @@ class SourceType(str, Enum):
     BUSINESSES_FOR_SALE = "businessesforsale"
     MICRONS = "microns"
     BUY_MICRO_STARTUPS = "buymicrostartups"
+    APP_ACQUIRE = "appacquire"
     # Founder-interview podcast episodes (config.rss_urls on the source row).
     PODCAST = "podcast"
     # App reviews: real users complaining about apps/plugins they use (stay ordinary pain signals).

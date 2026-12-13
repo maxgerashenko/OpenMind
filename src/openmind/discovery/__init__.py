@@ -8,6 +8,7 @@ import httpx
 from openmind.discovery.base import BaseCrawler, PoliteClient
 from openmind.discovery.hackernews import HackerNewsCrawler
 from openmind.discovery.marketplaces import (
+    AppAcquireCrawler,
     BusinessesForSaleCrawler,
     BuyMicroStartupsCrawler,
     EmpireFlippersCrawler,
@@ -44,6 +45,7 @@ def build_crawlers(
         SourceType.BUSINESSES_FOR_SALE: BusinessesForSaleCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.MICRONS: MicronsCrawler(user_agent=user_agent, timeout=timeout),
         SourceType.BUY_MICRO_STARTUPS: BuyMicroStartupsCrawler(user_agent=user_agent, timeout=timeout),
+        SourceType.APP_ACQUIRE: AppAcquireCrawler(user_agent=user_agent, timeout=timeout),
     }
 
 
