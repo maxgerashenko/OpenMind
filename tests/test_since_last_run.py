@@ -238,3 +238,19 @@ def test_429_is_not_retried():
             return await c.get("https://x.test/")
 
     assert asyncio.run(go()).status_code == 429 and len(calls) == 1
+
+
+def test_health_flags_are_stored(tmp_path):
+    from datetime import datetime, timezone
+
+    class Mixed(_Fixed):
+        async def crawl(self, client, query, limit=15, **kwargs):
+            now = datetime.now(timezone.utc)
+            return [RawSignal(source=SourceType.PODCAST, external_id=f"h{i}", title=f"ep {i}", url=f"https://x.test/h{i}",
+                              published_at=now if i < 3 else None, engagement_score=5 if i < 1 else 0) for i in range(4)]
+
+    db = Database(tmp_path / "t.db")
+    r = CrawlRequest(query="invoicing", sources=[SourceType.PODCAST])
+    run = asyncio.run(run_discovery_pipeline(r, db, Settings(), llm_client=None, crawlers={SourceType.PODCAST: Mixed(0)}))
+    row = {x["source_id"]: x for x in db.get_run_sources(run.id)}["podcast"]
+    assert (row["returned"], row["dated"], row["engaged"]) == (4, 3, 1)

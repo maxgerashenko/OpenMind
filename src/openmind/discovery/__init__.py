@@ -80,7 +80,7 @@ async def crawl_sources_with_report(
 ) -> tuple[list[RawSignal], list[dict[str, object]]]:
     """Crawl all requested sources; return deduplicated signals plus a per-source outcome.
 
-    Outcome rows: {source_id, status, signal_count, error}. Status is `ok`, `partial` (signals
+    Outcome rows: {source_id, status, signal_count, error, returned, dated, engaged}. Status is `ok`, `partial` (signals
     came back but some requests failed), `empty` (no error, no signals) or `failed`.
     """
     active_crawlers = crawlers or build_crawlers(
@@ -123,8 +123,13 @@ async def crawl_sources_with_report(
     signals = deduplicate_signals(collected)
 
     counts: dict[str, int] = {}
+    dated: dict[str, int] = {}
+    engaged: dict[str, int] = {}
     for sig in signals:
-        counts[sig.source.value] = counts.get(sig.source.value, 0) + 1
+        k = sig.source.value
+        counts[k] = counts.get(k, 0) + 1
+        dated[k] = dated.get(k, 0) + (1 if sig.published_at else 0)
+        engaged[k] = engaged.get(k, 0) + (1 if (sig.engagement_score or sig.comment_count) else 0)
     report: list[dict[str, object]] = []
     for source, crawler in used:
         errors = list(getattr(crawler, "errors", []) or [])
@@ -140,7 +145,9 @@ async def crawl_sources_with_report(
         else:
             status = "empty"
         report.append(
-            {"source_id": source.value, "status": status, "signal_count": n, "error": "; ".join(errors)[:500]}
+            {"source_id": source.value, "status": status, "signal_count": n, "error": "; ".join(errors)[:500],
+             # health flags, measured on what the source returned before any filtering
+             "returned": n, "dated": dated.get(source.value, 0), "engaged": engaged.get(source.value, 0)}
         )
     return signals, report
 

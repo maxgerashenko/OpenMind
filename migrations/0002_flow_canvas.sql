@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS run_sources (
     status TEXT NOT NULL,
     signal_count INTEGER NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '',
+    returned INTEGER,
+    dated INTEGER,
+    engaged INTEGER,
     PRIMARY KEY (run_id, source_id)
 );
 

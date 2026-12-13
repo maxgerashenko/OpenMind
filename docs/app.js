@@ -479,6 +479,20 @@ function HBars(items, max, dec = 0, suf = "") {
 const Loading = c => (c.status === "error" ? h("p", { class: "warn" }, "Could not load: " + c.error) : h("p", { class: "sub" }, "Loading…"));
 const inputChip = f => { const x = input(f); return h("button", { class: "chipb", onclick: () => select("input", f) }, (INPUT_ICON[f] || "") + " " + (x?.label || f)); };
 
+// Health flags for one source in one run: what it returned, and how many of those posts carry a date / engagement.
+// Numbers are measured before any filtering; null = the run predates the flags.
+function healthFlags(x) {
+  if (!x || x.returned == null) return null;
+  const r = x.returned, share = n => (r ? Math.round(100 * n / r) : null), d = share(x.dated), e = share(x.engaged), flags = [];
+  if (x.status === "failed") flags.push("Failed");
+  else if (r === 0) flags.push("Returned nothing");
+  if (r > 0 && d < 50) flags.push("Few dates");
+  if (r > 0 && e < 50) flags.push("Little engagement");
+  return { returned: r, d, e, flags };
+}
+const healthCell = (v, bad) => h("td", { class: "num" + (bad ? " hbad" : "") }, v == null ? "–" : v + "%");
+const healthPills = f => f.flags.length ? f.flags.map(t => h("span", { class: "hflag" }, t)) : h("span", { class: "hok" }, "Healthy");
+
 function Pane() {
   const sel = state.sel; if (!sel || !flow) return null;
   const edit = canEdit();
@@ -491,6 +505,9 @@ function Pane() {
     return h("aside", { class: "pane" }, head("Source", x.name), h("p", { class: "sub" }, x.description),
       h("div", { class: "kvs" }, kv("Status", x.enabled ? "Active" : "Not active"), kv("Signals", num(x.signals)), kv("Last crawl", fmtDate(x.last_crawled_at)), kv("Id", x.id)),
       h("div", {}, h("h3", {}, "Backfill"), backfillBar(x, true), h("p", { class: "sub" }, x.backfill && x.backfill.applies ? "Fills from today back to 6 months ago, one week at a time, overnight." : x.has_crawler ? "Only Hacker News can be searched by date, so this source collects just what is new." : "No crawler exists for this source yet.")),
+      (() => { const f = healthFlags(lr); return f ? h("div", {}, h("h3", {}, "Health, last run"),
+        h("div", { class: "kvs" }, kv("Posts returned", num(f.returned)), kv("With dates", f.returned ? f.d + "%" : "–"), kv("With engagement", f.returned ? f.e + "%" : "–")),
+        h("p", {}, healthPills(f))) : null; })(),
       !x.has_crawler ? h("div", { class: "warn" }, "No crawler exists for this source yet, so it collects nothing. A crawler has to be added in code.") : null,
       lr ? (lr.status === "ok" ? h("p", { class: "sub" }, `Last run: ${num(lr.signal_count)} signals.`) : h("div", { class: "warn" }, `Last run: ${RUN_STATUS[lr.status] || lr.status}${lr.error ? " (" + lr.error + ")" : ""}, ${num(lr.signal_count)} signals.`)) : x.has_crawler ? h("p", { class: "sub" }, "Per-source crawl status is recorded from the next crawl.") : null,
       safeUrl(x.url) ? h("p", { class: "sub wrap" }, ext(x.url)) : null,
@@ -782,6 +799,18 @@ function Stats() {
       h("div", { class: "tile wide" }, h("h3", {}, "Inputs collected"), h("table", { class: "rank cmp" },
         h("thead", {}, h("tr", {}, h("th", {}, "Input"), h("th", {}, "Status"), h("th", { class: "num" }, "Signals with a value"), h("th", { class: "num" }, "Above zero"), h("th", { class: "num" }, "Average"), h("th", { class: "num" }, "Max"))),
         h("tbody", {}, st.inputs.map(x => h("tr", { onclick: () => { state.view = "flow"; select("input", x.id); } }, h("td", {}, x.label), h("td", {}, x.status !== "collected" ? "Not collected yet" : x.signals_with_value ? "Collected" : "No values yet (next crawl)"), h("td", { class: "num" }, num(x.signals_with_value)), h("td", { class: "num" }, num(x.signals_above_zero)), h("td", { class: "num" }, fx(x.avg, 2)), h("td", { class: "num" }, x.max == null ? "–" : num(x.max))))))),
+      h("div", { class: "tile wide" }, h("h3", {}, "Source health, latest run"), (() => {
+        const lastRun = st.runs.length ? st.runs[st.runs.length - 1] : null, rows = lastRun ? lastRun.sources : [];
+        if (!rows.length) return h("p", { class: "sub pad" }, "Per-source health is recorded from the next crawl.");
+        return h("table", { class: "rank cmp flat" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Source"), h("th", {}, "Status"), h("th", { class: "num" }, "Posts returned"), h("th", { class: "num" }, "With dates"), h("th", { class: "num" }, "With engagement"), h("th", {}, "Flags"))),
+          h("tbody", {}, rows.map(x => { const f = healthFlags(x); return h("tr", { onclick: () => { state.view = "flow"; select("source", x.source_id); } },
+            h("td", {}, source(x.source_id)?.name || x.source_id), h("td", {}, RUN_STATUS[x.status] || x.status),
+            h("td", { class: "num" + (f && f.returned === 0 ? " hbad" : "") }, f ? num(f.returned) : "–"),
+            f ? healthCell(f.returned ? f.d : null, f.returned && f.d < 50) : h("td", { class: "num" }, "–"),
+            f ? healthCell(f.returned ? f.e : null, f.returned && f.e < 50) : h("td", { class: "num" }, "–"),
+            h("td", {}, f ? healthPills(f) : h("span", { class: "sub" }, "not recorded"))); })));
+      })()),
       h("div", { class: "tile wide" }, h("h3", {}, "Crawl runs"), st.runs.length ? h("table", { class: "rank cmp flat" },
         h("thead", {}, h("tr", {}, h("th", {}, "Run"), h("th", {}, "Status"), h("th", {}, "Scoring"), h("th", { class: "num" }, "Signals"), h("th", { class: "num" }, "Ideas"), h("th", {}, "Source problems"))),
         h("tbody", {}, [...st.runs].reverse().map(r => { const bad = r.sources.filter(x => x.status !== "ok"); return h("tr", {}, h("td", {}, fmtDateTime(r.created_at)), h("td", {}, r.status + (r.error ? " (" + r.error + ")" : "")), h("td", {}, r.scoring_mode || "–"), h("td", { class: "num" }, num(r.signals)), h("td", { class: "num" }, num(r.ideas)),

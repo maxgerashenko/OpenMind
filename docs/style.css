@@ -313,3 +313,7 @@ table.rank.two tr.r3 td.heat{border-radius:4px;font-size:.85rem}
 .bkf.na .bkt i{background:var(--muted);opacity:.45}.bkf.na.nocrawl .bkt i{display:none}
 /* Tidy layout sits first in the sticky header, top-left, and stays put while the canvas scrolls */
 .consts .tidy{flex:none;margin-right:.5rem}
+
+/* per-source health flags */
+.hflag{display:inline-block;background:var(--warn-s);color:var(--warn);border-radius:99px;padding:.05rem .55rem;font-size:.78rem;margin:0 .3rem .2rem 0}
+.hok{color:var(--muted);font-size:.85rem}.hbad{color:var(--warn);font-weight:600}
