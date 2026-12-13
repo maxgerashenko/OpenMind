@@ -437,4 +437,6 @@ test("GET /api/flow exposes backfill per source", async () => {
   const by = Object.fromEntries(body.sources.map(s => [s.id, s.backfill]));
   assert.equal(by.hackernews.state, "running"); assert.equal(by.hackernews.percent, 16);
   assert.equal(by.microns.applies, false);
+  const flags = Object.fromEntries(body.sources.map(s => [s.id, s.supports_history]));
+  assert.equal(flags.hackernews, true); assert.equal(flags.microns, false);
 });

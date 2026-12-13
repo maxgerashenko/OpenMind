@@ -190,6 +190,8 @@ const edgeId = (ft, fi, tt, ti) => `${ft}:${fi}>${tt}:${ti}`;
 // Sources whose search can be limited by date. Only these are backfilled (6 months, newest slice
 // first); keep in step with BACKFILL_SOURCES / BACKFILL_DAYS in src/openmind/pipeline.py.
 const BACKFILL_SOURCES = new Set(["hackernews"]);
+// One flag per source for the UI: can this source go back in history? (false = it only gives what is there now)
+export const supportsHistory = id => BACKFILL_SOURCES.has(id);
 const BACKFILL_DAYS = 183;
 
 // How much of the 6 months a source has covered, counted from today backwards. `backfill_to` is the
@@ -234,6 +236,7 @@ export async function getFlow(db) {
       provides: flowDef.source_provides[s.id] ?? [],
       signals: statBySource.get(s.id)?.n ?? 0,
       last_crawled_at: statBySource.get(s.id)?.last ?? null,
+      supports_history: supportsHistory(s.id),
       backfill: backfillProgress(s.id, crawlSettings),
       last_run: lr ? { status: lr.status, signal_count: lr.signal_count, error: lr.error, returned: lr.returned ?? null, dated: lr.dated ?? null, engaged: lr.engaged ?? null } : null,
     };
