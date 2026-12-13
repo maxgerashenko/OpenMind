@@ -4,9 +4,12 @@ These produce *listing* signals (metadata.signal_kind == "listing"). A listing s
 founder is selling and for how much; it is NOT a user complaining about a problem, so the
 pipeline excludes listings from pain-point extraction.
 
-Conduct: one GET per site per run for a public, server-rendered page that robots.txt allows;
-the crawler identifies itself with the configured User-Agent, and a 403/challenge page is
-reported and skipped, never bypassed.
+Conduct: public, server-rendered pages that robots.txt allows; the crawler identifies itself with
+the configured User-Agent. Paginated sites are walked page by page (the shared PoliteClient waits a
+random 1-3 s between requests to a host), at most MAX_PAGES pages, and a 429/403/challenge answer
+stops that source's pagination, is reported, and is never bypassed or retried. Listings have no
+publish date, so "new" means "not seen before": the dedupe key is (source, external_id) where the
+external id is a hash of the listing URL, so re-crawling the same pages adds nothing.
 """
 
 from hashlib import sha1
@@ -49,17 +52,27 @@ def _listing(source: SourceType, url: str, title: str, body: str, query: str, **
 
 
 class ListingCrawler(BaseCrawler):
-    """Fetch one listing page and hand the HTML to `parse`; failures are logged, not raised."""
+    """Walk a source's listing pages and hand each page's HTML to `parse`.
+
+    Subclasses give `page_url` (first page) and, when the site paginates, `next_page_url`.
+    Failures are logged and recorded in `errors`, not raised: listings already collected are kept.
+    """
 
     page_url: str
+    MAX_PAGES = 8          # hard stop so a pagination loop can never run away
+    MAX_LISTINGS = 300     # listings are few; the per-source post limit does not apply to them
 
     def parse(self, html: str, query: str) -> list[RawSignal]:
         raise NotImplementedError
 
-    async def crawl(self, client, query, limit=15, **kwargs):
+    def next_page_url(self, html: str, url: str, page: int) -> str | None:
+        """URL of the page after `page` (1-based), or None when this was the last one."""
+        return None
+
+    async def fetch(self, client, url: str) -> str | None:
         try:
             resp = await client.get(
-                self.page_url,
+                url,
                 headers={"User-Agent": self.user_agent, "Accept": "text/html"},
                 timeout=self.timeout,
                 follow_redirects=True,
@@ -68,8 +81,26 @@ class ListingCrawler(BaseCrawler):
         except Exception as exc:
             logger.warning("%s crawl failed: %s", self.source_type.value, exc)
             self.note_error(exc)
-            return []
-        return self.parse(resp.text, query)[:limit]
+            return None
+        return resp.text
+
+    async def crawl(self, client, query, limit=15, **kwargs):
+        out: list[RawSignal] = []
+        seen: set[str] = set()
+        url: str | None = self.page_url
+        for page in range(1, self.MAX_PAGES + 1):
+            html = await self.fetch(client, url)
+            if html is None:
+                break  # 403/429/timeout: keep what we have, do not retry or push on
+            fresh = [sig for sig in self.parse(html, query) if sig.external_id not in seen]
+            seen.update(sig.external_id for sig in fresh)
+            out.extend(fresh)
+            if not fresh or len(out) >= self.MAX_LISTINGS:
+                break
+            url = self.next_page_url(html, url, page)
+            if not url:
+                break
+        return out[: self.MAX_LISTINGS]
 
 
 class EmpireFlippersCrawler(ListingCrawler):
@@ -77,6 +108,88 @@ class EmpireFlippersCrawler(ListingCrawler):
 
     source_type = SourceType.EMPIRE_FLIPPERS
     page_url = "https://empireflippers.com/marketplace/application-businesses-for-sale/"
+    # The marketplace page only server-renders 4 listings; the full list is in Empire Flippers'
+    # public listings API (robots.txt allows it; one request per 100 listings).
+    api_url = "https://api.empireflippers.com/api/v1/listings/list"
+    API_PAGE_SIZE = 100
+
+    @staticmethod
+    def _names(value: object) -> str:
+        items = value if isinstance(value, list) else [value]
+        return ", ".join(
+            str(i.get("name") or i.get("title") or "") if isinstance(i, dict) else str(i) for i in items if i
+        )
+
+    def parse_api(self, data: object, query: str) -> list[RawSignal]:
+        """Listings from the API JSON: keeps application businesses, tolerates missing fields."""
+        body = data.get("data", data) if isinstance(data, dict) else {}
+        rows = body.get("listings", []) if isinstance(body, dict) else []
+        out: list[RawSignal] = []
+        for row in rows:
+            if not isinstance(row, dict) or str(row.get("listing_status", "For Sale")).lower() not in ("for sale", "new"):
+                continue
+            monetization = self._names(row.get("monetizations") or row.get("monetization"))
+            if "application" not in monetization.lower() and "app" not in str(row.get("listing_type", "")).lower():
+                continue
+            number = row.get("listing_number") or row.get("id")
+            if not number:
+                continue
+
+            def num(*keys: str) -> float | None:
+                for k in keys:
+                    v = row.get(k)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        return float(v)
+                return None
+
+            niche = self._names(row.get("niches") or row.get("niche"))
+            monthly_revenue = num("average_monthly_gross_revenue")
+            out.append(
+                _listing(
+                    self.source_type,
+                    urljoin(self.page_url, f"/listing/{number}/"),
+                    f"Empire Flippers #{number}: {niche} app business",
+                    str(row.get("summary") or row.get("description") or niche),
+                    query,
+                    niche=niche or None,
+                    monetization=monetization or None,
+                    asking_price=num("listing_price", "asking_price"),
+                    net_profit=num("average_monthly_net_profit"),
+                    monthly_revenue=monthly_revenue,
+                    ttm_revenue=num("ttm_revenue") or (monthly_revenue * 12 if monthly_revenue else None),
+                    multiple=f"{row['multiple']}x" if isinstance(row.get("multiple"), (int, float)) else None,
+                )
+            )
+        return out
+
+    async def crawl(self, client, query, limit=15, **kwargs):
+        out: list[RawSignal] = []
+        seen: set[str] = set()
+        for page in range(1, self.MAX_PAGES + 1):
+            try:
+                resp = await client.get(
+                    self.api_url,
+                    params={"page": page, "limit": self.API_PAGE_SIZE, "listing_status": "For Sale"},
+                    headers={"User-Agent": self.user_agent, "Accept": "application/json"},
+                    timeout=self.timeout,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+            except Exception as exc:
+                logger.warning("empireflippers API failed: %s", exc)
+                self.note_error(exc)
+                break
+            fresh = [x for x in self.parse_api(body, query) if x.external_id not in seen]
+            seen.update(x.external_id for x in fresh)
+            out.extend(fresh)
+            pages = (body.get("data") or {}).get("pages") if isinstance(body, dict) else None
+            raw_rows = ((body.get("data") or body) if isinstance(body, dict) else {}).get("listings") or []
+            if not raw_rows or (isinstance(pages, int) and page >= pages) or len(raw_rows) < self.API_PAGE_SIZE:
+                break
+        if out:
+            return out[: self.MAX_LISTINGS]
+        # API unreachable or unreadable: fall back to the 4 server-rendered cards.
+        return await super().crawl(client, query, limit, **kwargs)
 
     def parse(self, html: str, query: str) -> list[RawSignal]:
         soup = BeautifulSoup(html, "html.parser")
@@ -119,14 +232,77 @@ class EmpireFlippersCrawler(ListingCrawler):
 
 
 class BusinessesForSaleCrawler(ListingCrawler):
-    """BusinessesForSale.com 'apps for sale' (schema.org ItemList: title + url only)."""
+    """BusinessesForSale.com 'apps for sale': 25 result cards a page, walked with rel=next.
+
+    Cards give "Asking Price" and "Revenue" (annual turnover), often in the seller's currency
+    ("$32,790 (CAD)"). Only amounts the card or its text marks as USD go into asking_price and
+    ttm_revenue (the inputs treat them as USD); other amounts are kept as *_local with `currency`
+    and never converted, because there is no exchange rate in the data.
+    """
 
     source_type = SourceType.BUSINESSES_FOR_SALE
     page_url = "https://www.businessesforsale.com/search/apps-for-sale"
+    MAX_PAGES = 6  # 83 apps at 25 a page = 4 pages today
+
+    @staticmethod
+    def _amount(text: str, label: str) -> tuple[float | None, str | None]:
+        m = re.search(rf"{label}\s*:\s*([$£€])\s?([\d,]+(?:\.\d+)?)\s*([KkMm]?)\b\s*(?:\(([A-Z]{{3}})\))?", text)
+        if not m:
+            return None, None
+        value = float(m.group(2).replace(",", "")) * {"": 1, "k": 1e3, "m": 1e6}[m.group(3).lower()]
+        code = m.group(4) or {"£": "GBP", "€": "EUR"}.get(m.group(1))
+        return value, code
+
+    def next_page_url(self, html: str, url: str, page: int) -> str | None:
+        link = BeautifulSoup(html, "html.parser").find("link", rel="next")
+        return urljoin(url, str(link["href"])) if link and link.get("href") else None
 
     def parse(self, html: str, query: str) -> list[RawSignal]:
         soup = BeautifulSoup(html, "html.parser")
         out: list[RawSignal] = []
+        for card in soup.select("article.result"):
+            link = card.select_one("h2 a[href]")
+            text = clean_html_text(str(card))
+            # "Opportunity" cards are franchise or licence offers (License Fee), not businesses for sale.
+            if link is None or ("Asking Price" not in text and "License Fee" in text):
+                continue
+            ask, ask_cur = self._amount(text, "Asking Price")
+            rev, rev_cur = self._amount(text, "Revenue")
+            cash, cash_cur = self._amount(text, "Cash Flow")
+            # The seller often repeats the price in USD in the description.
+            local_cur = next((c for c in (ask_cur, rev_cur, cash_cur) if c and c != "USD"), None)
+            local_ask = ask if ask_cur and ask_cur != "USD" else None
+            usd_ask = re.search(r"Asking Price:\s*\$([\d,]+)\s*USD", text)
+            if usd_ask:
+                ask, ask_cur = parse_money("$" + usd_ask.group(1)), "USD"
+            profit = re.search(r"(\$[\d,]+)\+?\s+Monthly Profit", link.get_text())
+            if profit is None:
+                profit = re.search(r"Monthly Net Profit:\s*(\$[\d,]+)", text)
+            loc = re.search(r"Location:\s*(.*?)\s+Details:", text)
+
+            def usd(value: float | None, cur: str | None) -> float | None:
+                return value if cur == "USD" else None
+
+            def local(value: float | None, cur: str | None) -> float | None:
+                return value if cur and cur != "USD" else None
+
+            out.append(
+                _listing(
+                    self.source_type, str(link["href"]), link.get_text(" ", strip=True), text, query,
+                    asking_price=usd(ask, ask_cur),
+                    ttm_revenue=usd(rev, rev_cur),
+                    cash_flow=usd(cash, cash_cur),
+                    asking_price_local=local_ask,
+                    ttm_revenue_local=local(rev, rev_cur),
+                    cash_flow_local=local(cash, cash_cur),
+                    currency=local_cur or ask_cur or rev_cur or cash_cur,
+                    monthly_profit=parse_money(profit.group(1)) if profit else None,
+                    location=loc.group(1) if loc else None,
+                )
+            )
+        if out:
+            return out
+        # Fallback: the page's schema.org list (title + url only) if the card markup changes.
         for tag in soup.find_all("script", type="application/ld+json"):
             try:
                 data = json.loads(tag.string or "")
@@ -157,10 +333,12 @@ class MicronsCrawler(ListingCrawler):
     def parse(self, html: str, query: str) -> list[RawSignal]:
         soup = BeautifulSoup(html, "html.parser")
         out: list[RawSignal] = []
+        seen: set[str] = set()
         for card in soup.select(".listing-card"):
             link = card if card.name == "a" else (card.find("a", href=True) or card.find_parent("a"))
-            if link is None or not link.get("href"):
+            if link is None or not link.get("href") or link["href"] in seen:
                 continue
+            seen.add(str(link["href"]))
             text = clean_html_text(str(card))
             m = re.match(rf"(Micro-SaaS|Mobile app|[A-Za-z][A-Za-z \-]{{2,20}}?)\s+(.*?)\s+({_MONEY}) TTM Revenue\s+({_MONEY}) Asking Price", text)
             category = title_body = ttm = ask = None
@@ -180,13 +358,41 @@ class MicronsCrawler(ListingCrawler):
 
 
 class BuyMicroStartupsCrawler(ListingCrawler):
-    """BuyMicroStartups.com marketplace (public list; Content-Signal: search=yes, ai-train=no)."""
+    """BuyMicroStartups.com marketplace (public list; Content-Signal: search=yes, ai-train=no).
+
+    The page embeds each listing's full record as JSON (Next.js payload): asking price, monthly and
+    trailing-12-month revenue and profit, customers, verified flag. Those exact numbers are used;
+    the visible card text is the fallback if the payload changes. The site has no page links, so a
+    single page is read (?page=N returns the same 10 listings).
+    """
 
     source_type = SourceType.BUY_MICRO_STARTUPS
     page_url = "https://www.buymicrostartups.com/marketplace"
 
+    @staticmethod
+    def _payload_records(html: str) -> dict[str, dict]:
+        """Listing records from the Next.js flight payload, keyed by the first 8 chars of their id."""
+        chunks = []
+        for m in re.finditer(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', html):
+            try:
+                chunks.append(json.loads(m.group(1)))
+            except ValueError:
+                continue
+        blob = "".join(chunks)
+        decoder = json.JSONDecoder()
+        records: dict[str, dict] = {}
+        for m in re.finditer(r'\{"id"\s*:\s*"([0-9a-f-]{36})"', blob):
+            try:
+                obj, _ = decoder.raw_decode(blob, m.start())
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and "asking_price" in obj:
+                records[obj["id"][:8]] = obj
+        return records
+
     def parse(self, html: str, query: str) -> list[RawSignal]:
         soup = BeautifulSoup(html, "html.parser")
+        records = self._payload_records(html)
         out: list[RawSignal] = []
         seen: set[str] = set()
         for link in soup.select('a[href^="/marketplace/"]'):
@@ -197,6 +403,30 @@ class BuyMicroStartupsCrawler(ListingCrawler):
             seen.add(href)
             head = re.split(r"\s+Revenue\s+\$", text)[0]
             name = re.sub(r"\s+(BOOST\s+)?(Unverified|Verified).*$", "", head)
+            rec = records.get(href.rsplit("-", 1)[-1])
+            if rec:
+                def num(key: str) -> float | None:
+                    v = rec.get(key)
+                    return float(v) if isinstance(v, (int, float)) else None
+
+                out.append(
+                    _listing(
+                        self.source_type, urljoin(self.page_url, href), str(rec.get("name") or name or head),
+                        " ".join(str(rec.get(k) or "") for k in ("description_short", "business_model")).strip() or head,
+                        query,
+                        category=rec.get("business_type"),
+                        monthly_revenue=num("monthly_revenue"),
+                        monthly_profit=num("monthly_profit"),
+                        ttm_revenue=num("ttm_revenue"),
+                        ttm_profit=num("ttm_profit"),
+                        asking_price=num("asking_price"),
+                        customer_count=num("customer_count"),
+                        currency=rec.get("currency"),
+                        verified=bool(rec.get("revenue_verified")),
+                        created=rec.get("creation_date"),
+                    )
+                )
+                continue
             rev = re.search(rf"Revenue\s+({_MONEY})\s*/mo", text)
             profit = re.search(rf"Profit\s+({_MONEY})\s*/mo", text)
             ask = re.search(rf"Asking\s+({_MONEY})", text)
