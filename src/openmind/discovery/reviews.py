@@ -179,6 +179,9 @@ class AppleReviewsCrawler(BaseCrawler):
         app_name = str(app.get("trackName") or "")
         link = entry.get("link")
         url = (link.get("attributes", {}).get("href") if isinstance(link, dict) else "") or app.get("trackViewUrl") or ""
+        # Apple gives every review of an app the same link. The crawl dedupes by link, so without a
+        # per-review fragment only one review per app survived. The fragment keeps the link valid.
+        url = f"{str(url).split('#')[0]}#review-{review_id}" if url else ""
         title = _label(entry.get("title")).strip()
         return RawSignal(
             source=SourceType.APPLE_REVIEWS,
@@ -227,7 +230,10 @@ class WordPressReviewsCrawler(BaseCrawler):
         max_stars = _int(config.get("max_stars"), _DEFAULT_MAX_STARS)
         per_term = _int(config.get("plugins_per_term"), 8)
         search_pages = min(_int(config.get("search_pages"), 1), 5)
-        total_cap, per_plugin_cap, pages = _caps(config, limit)
+        total_cap, per_plugin_cap, _ = _caps(config, limit)
+        # wordpress.org's reviews feed ignores ?paged= (checked live 2026-12-13: page 2 repeats page 1),
+        # so one page per plugin; widen by plugins (more terms, search_pages) instead.
+        pages = _int(config.get("wp_review_pages"), 1)
 
         plugins: dict[str, dict] = {}
         for slug in config.get("plugin_slugs") or []:
