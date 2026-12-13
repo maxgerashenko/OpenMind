@@ -33,6 +33,12 @@ class HackerNewsCrawler(BaseCrawler):
                 since_ts = int(datetime.fromisoformat(since_raw).timestamp())
             except ValueError:
                 pass
+        until_ts = None
+        if (kwargs.get("config") or {}).get("until"):
+            try:
+                until_ts = int(datetime.fromisoformat(kwargs["config"]["until"]).timestamp())
+            except ValueError:
+                pass
         seen_ids: set[str] = set()
 
         # Each batch gets its own share of the limit. Before, the story batch asked for the
@@ -55,7 +61,9 @@ class HackerNewsCrawler(BaseCrawler):
 
         for params, quota in search_batches:
             if since_ts:
-                params["numericFilters"] = f"created_at_i>{since_ts}"
+                params["numericFilters"] = f"created_at_i>{since_ts}" + (
+                    f",created_at_i<={until_ts}" if until_ts else ""
+                )
             batch_start = len(signals)
             try:
                 resp = await client.get(

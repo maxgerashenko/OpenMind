@@ -1,6 +1,6 @@
 """End-to-end orchestration pipeline: crawl -> save -> extract -> evaluate -> persist."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from openmind.agents.analyzer import (
@@ -52,17 +52,50 @@ def _since_map(request: CrawlRequest, db: Database) -> dict[str, datetime]:
     return out
 
 
+# First-time backfill: sources whose search can be limited by date reach back a year, but only
+# one slice per run, so no site sees a year of requests at once.
+BACKFILL_PREFIX = "backfill_from:"
+BACKFILL_DAYS = 365
+BACKFILL_SLICE_DAYS = 30
+BACKFILL_SOURCES = {"hackernews"}
+
+
+def _backfill_windows(
+    request: CrawlRequest, db: Database, since: dict[str, datetime], now: datetime
+) -> dict[str, tuple[datetime, datetime]]:
+    """(from, to) slice to crawl this run for each backfill source never crawled normally."""
+    if request.full_crawl:
+        return {}
+    out: dict[str, tuple[datetime, datetime]] = {}
+    for src in request.sources:
+        sid = src.value
+        if sid not in BACKFILL_SOURCES or sid in since:
+            continue
+        start = now - timedelta(days=BACKFILL_DAYS)
+        raw = db.get_setting(BACKFILL_PREFIX + sid)
+        if raw:
+            try:
+                start = datetime.fromisoformat(raw)
+            except ValueError:
+                pass
+        out[sid] = (start, min(start + timedelta(days=BACKFILL_SLICE_DAYS), now))
+    return out
+
+
 def _drop_older_than_cutoff(
-    signals: list[RawSignal], report: list[dict], since: dict[str, datetime]
+    signals: list[RawSignal], report: list[dict], since: dict[str, datetime],
+    until: dict[str, datetime] | None = None,
 ) -> tuple[list[RawSignal], list[dict]]:
     """Keep only items published after the source's last crawl. Items with no publish date stay
     (the already-seen check handles them)."""
+    until = until or {}
+
     def old(s: RawSignal) -> bool:
         cut = since.get(s.source.value)
         if not cut or not s.published_at:
             return False
         pub = s.published_at if s.published_at.tzinfo else s.published_at.replace(tzinfo=timezone.utc)
-        return pub <= cut
+        return pub <= cut or (s.source.value in until and pub > until[s.source.value])
 
     skipped: dict[str, int] = {}
     for s in signals:
@@ -103,12 +136,18 @@ async def run_discovery_pipeline(
     started_at = datetime.now(timezone.utc)
     try:
         since = _since_map(request, db)
+        windows = _backfill_windows(request, db, since, started_at)
+        extra = {k: {"since": v.isoformat()} for k, v in since.items()}
+        for k, (a, b) in windows.items():
+            extra[k] = {"since": a.isoformat(), "until": b.isoformat()}
         request = request.model_copy(update={
             "source_config": {
                 **request.source_config,
-                **{k: {**request.source_config.get(k, {}), "since": v.isoformat()} for k, v in since.items()},
+                **{k: {**request.source_config.get(k, {}), **v} for k, v in extra.items()},
             }
         })
+        # While backfilling, the cutoff for the generic filter is the slice start.
+        since = {**since, **{k: a for k, (a, _) in windows.items()}}
         signals, source_report = await crawl_sources_with_report(
             request=request,
             user_agent=cfg.user_agent,
@@ -119,7 +158,7 @@ async def run_discovery_pipeline(
             reddit_client_secret=cfg.reddit_client_secret,
             reddit_user_agent=cfg.reddit_user_agent,
         )
-        signals, source_report = _drop_older_than_cutoff(signals, source_report, since)
+        signals, source_report = _drop_older_than_cutoff(signals, source_report, since, {k: b for k, (_, b) in windows.items()})
         # Posts an earlier crawl already stored are not saved again: the nightly crawl would
         # otherwise re-count the same posts and inflate every score built on them.
         signals, source_report = _drop_already_seen(signals, source_report, db.seen_post_keys(run.id))
@@ -137,8 +176,14 @@ async def run_discovery_pipeline(
         db.save_run_sources(run.id, source_report)
         # Remember the cutoff for next time, only for sources that did not fail outright.
         for r in source_report:
-            if r.get("status") != "failed":
-                db.set_setting(LAST_CRAWL_PREFIX + r["source_id"], started_at.isoformat())
+            sid = r["source_id"]
+            if r.get("status") == "failed":
+                continue
+            if sid in windows and windows[sid][1] < started_at:
+                # more slices to go: next run continues where this one stopped
+                db.set_setting(BACKFILL_PREFIX + sid, windows[sid][1].isoformat())
+            else:
+                db.set_setting(LAST_CRAWL_PREFIX + sid, started_at.isoformat())
         db.save_signal_inputs(run.id, signals)
         connections = db.get_hypothesis_connections()
         db.save_run_flow(run.id, provider_label, connections)

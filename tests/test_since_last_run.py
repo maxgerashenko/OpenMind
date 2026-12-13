@@ -35,12 +35,32 @@ def _run(db, posts, **req):
     return run, crawler
 
 
+def test_first_run_backfills_a_year_in_slices(tmp_path):
+    db = Database(tmp_path / "t.db")
+    _, c = _run(db, [])
+    cfg = c.config_seen
+    span = datetime.fromisoformat(cfg["until"]) - datetime.fromisoformat(cfg["since"])
+    assert span == timedelta(days=30)
+    assert db.get_setting("last_crawl:hackernews") is None  # still backfilling
+    assert db.get_setting("backfill_from:hackernews") == cfg["until"]
+    _, c2 = _run(db, [])
+    assert c2.config_seen["since"] == cfg["until"]  # next night continues
+
+
+def test_backfill_finishes_then_goes_incremental(tmp_path):
+    db = Database(tmp_path / "t.db")
+    db.set_setting("backfill_from:hackernews", (datetime.now(timezone.utc) - timedelta(days=3)).isoformat())
+    _run(db, [])
+    assert db.get_setting("last_crawl:hackernews")
+    _, c = _run(db, [])
+    assert "until" not in c.config_seen
+
+
 def test_first_run_is_full_then_only_newer(tmp_path):
     db = Database(tmp_path / "t.db")
     old = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    db.set_setting("last_crawl:hackernews", datetime(2019, 1, 1, tzinfo=timezone.utc).isoformat())
     first, c1 = _run(db, [("a", old)])
-    assert "since" not in (c1.config_seen or {})
-    assert db.get_setting("last_crawl:hackernews")
     future = datetime.now(timezone.utc) + timedelta(days=1)
     second, c2 = _run(db, [("a", old), ("b", old), ("c", future)])
     assert c2.config_seen["since"]
@@ -50,6 +70,7 @@ def test_first_run_is_full_then_only_newer(tmp_path):
 def test_full_crawl_ignores_cutoff(tmp_path):
     db = Database(tmp_path / "t.db")
     old = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    db.set_setting("last_crawl:hackernews", datetime(2019, 1, 1, tzinfo=timezone.utc).isoformat())
     _run(db, [("a", old)])
     _, c = _run(db, [("b", old)], full_crawl=True)
     assert "since" not in (c.config_seen or {})
