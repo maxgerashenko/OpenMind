@@ -160,21 +160,21 @@ def test_backfill_pace_helpers(tmp_path):
 
 
 class _Fixed(BaseCrawler):
-    source_type = SourceType.PODCAST
+    source_type = SourceType.MICRONS
 
     def __init__(self, n):
         super().__init__("t")
         self.n = n
 
     async def crawl(self, client, query, limit=15, **kwargs):
-        return [RawSignal(source=SourceType.PODCAST, external_id=f"e{i}-{self.n}", title=f"ep {i}",
+        return [RawSignal(source=SourceType.MICRONS, external_id=f"e{i}-{self.n}", title=f"ep {i}",
                           url=f"https://x.test/{i}-{self.n}", query=query) for i in range(self.n)]
 
 
 def _pod(db, n):
-    r = CrawlRequest(query="invoicing", sources=[SourceType.PODCAST])
-    run = asyncio.run(run_discovery_pipeline(r, db, Settings(), llm_client=None, crawlers={SourceType.PODCAST: _Fixed(n)}))
-    return {x["source_id"]: x for x in db.get_run_sources(run.id)}["podcast"]
+    r = CrawlRequest(query="invoicing", sources=[SourceType.MICRONS])
+    run = asyncio.run(run_discovery_pipeline(r, db, Settings(), llm_client=None, crawlers={SourceType.MICRONS: _Fixed(n)}))
+    return {x["source_id"]: x for x in db.get_run_sources(run.id)}["microns"]
 
 
 def test_silent_source_is_flagged(tmp_path):

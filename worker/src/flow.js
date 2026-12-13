@@ -210,9 +210,11 @@ export function backfillProgress(id, settings, now = Date.now()) {
 // deploy by setting D1 settings key `estimated_total:<source id>` to a number. Sources not listed
 // (and without a setting) have no known total, so they show no bar.
 // Numbers from the source analysis doc ("Total for the bar"). Hacker News is not listed: it has date history.
+// podcast: episodes from the last 3 years (158 on 2026-12-13; older ones are not stored).
+// empireflippers: software-like listings, 21 for sale + 179 in the sold history (counted live 2026-12-13).
 export const ESTIMATED_TOTALS = {
-  reddit: 3000, podcast: 3000, applereviews: 4000, wordpressreviews: 4000,
-  empireflippers: 21, businessesforsale: 83, microns: 14, buymicrostartups: 10, appacquire: 185,
+  reddit: 3000, podcast: 160, applereviews: 4000, wordpressreviews: 4000,
+  empireflippers: 200, businessesforsale: 83, microns: 14, buymicrostartups: 10, appacquire: 185,
   ycombinator: 6416, buildinpublic: 916, // counted 2026-12-13 (yc-oss file; 38 pages of 24 plus 4)
   trustmrr: 3000, // for-sale startups only; same figure as DEFAULT_TOTAL in discovery/trustmrr.py (the crawler reads only on-sale ones)
 };
