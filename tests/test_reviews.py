@@ -89,3 +89,59 @@ def test_reviews_migration_matches_seed_rows():
     sql = (Path(__file__).resolve().parent.parent / "migrations" / "0006_reviews_sources.sql").read_text()
     for row in REVIEWS_SEED_ROWS:
         assert f"VALUES ('{row[0]}'," in sql
+
+
+@pytest.mark.asyncio
+async def test_apple_pages_through_reviews_and_stops_on_empty_page():
+    pages = {1: [_entry(f"a{i}", 1, "Exporting invoices is broken for me every week") for i in range(3)],
+             2: [_entry(f"b{i}", 2, "Sync loses my data and support never answers me") for i in range(2)]}
+    seen_urls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen_urls.append(url)
+        if "itunes.apple.com/search" in url:
+            return httpx.Response(200, json=APPLE_SEARCH)
+        page = int(url.split("page=")[1].split("/")[0])
+        return httpx.Response(200, json={"feed": {"entry": pages.get(page, [])}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        sigs = await AppleReviewsCrawler("ua").crawl(
+            client, "q", limit=5, config={"search_terms": ["x"], "review_pages": 5, "reviews_per_app": 100, "max_reviews": 100}
+        )
+    assert len(sigs) == 5  # beyond the small run limit, up to max_reviews
+    assert sum("customerreviews" in u for u in seen_urls) == 3  # page 3 was empty, so no page 4
+
+
+@pytest.mark.asyncio
+async def test_apple_lookup_gives_rating_for_listed_app_ids():
+    lookup = {"results": [{"trackId": 111, "trackName": "InvoiceApp", "userRatingCount": 900, "averageUserRating": 3.1}]}
+    transport = _transport({"itunes.apple.com/lookup": lookup, "customerreviews": APPLE_REVIEWS})
+    async with httpx.AsyncClient(transport=transport) as client:
+        sigs = await AppleReviewsCrawler("ua").crawl(client, "q", config={"app_ids": [111]})
+    assert sigs and sigs[0].metadata["app_average_rating"] == 3.1 and sigs[0].metadata["app_name"] == "InvoiceApp"
+
+
+@pytest.mark.asyncio
+async def test_wordpress_keeps_plugin_average_stars_and_count():
+    search = {"plugins": [{"slug": "shop-x", "name": "Shop X", "rating": 62, "num_ratings": 40}]}
+    transport = _transport({"api.wordpress.org": search, "reviews/feed": WP_FEED})
+    async with httpx.AsyncClient(transport=transport) as client:
+        sigs = await WordPressReviewsCrawler("ua").crawl(client, "q", config={"search_terms": ["shop"]})
+    assert sigs[0].metadata["app_average_rating"] == 3.1 and sigs[0].metadata["app_rating_count"] == 40
+
+
+def test_reviews_input_is_filled_from_review_signals():
+    from openmind.flow import INPUTS_BY_ID, compute_signal_inputs
+    from openmind.models import RawSignal
+
+    assert INPUTS_BY_ID["reviews"].status == "collected"
+    meta = {"app_average_rating": 3.1, "app_rating_count": 900, "app_name": "InvoiceApp", "review_rating": 1}
+    sig = RawSignal(source=SourceType.APPLE_REVIEWS, external_id="1", title="t", body="Exporting is broken", url="u", metadata=meta)
+    got = {i: (v, t) for i, v, t in compute_signal_inputs(sig)}
+    assert got["reviews"] == (3.1, "InvoiceApp: 3.1 stars average, 900 ratings, this review 1 stars")
+    no_rating = sig.model_copy(update={"metadata": {"review_rating": 1}})
+    assert "reviews" not in {i for i, _, _ in compute_signal_inputs(no_rating)}
+    # HN has no review data, so it never provides the input
+    hn = RawSignal(source=SourceType.HACKER_NEWS, external_id="2", title="t", body="b", url="u", metadata=meta)
+    assert "reviews" not in {i for i, _, _ in compute_signal_inputs(hn)}

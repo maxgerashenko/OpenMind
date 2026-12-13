@@ -112,7 +112,8 @@ test("GET /api/flow returns the whole canvas graph", async () => {
   assert.equal(body.dataset.signals, 2);
   assert.equal(body.inputs.length, 12);
   const reviews = body.inputs.find(i => i.id === "reviews");
-  assert.deepEqual([reviews.status, reviews.enabled, reviews.signals_with_value], ["not_collected", false, 0]);
+  assert.deepEqual([reviews.status, reviews.enabled, reviews.signals_with_value], ["collected", true, 0]);
+  assert.deepEqual(reviews.provided_by, ["applereviews", "wordpressreviews"]);
   assert.equal(body.inputs.find(i => i.id === "revenue").signals_with_value, 1);
   assert.deepEqual(body.inputs.find(i => i.id === "revenue").provided_by, ["empireflippers", "microns", "buymicrostartups"]);
   assert.equal(body.hypotheses.filter(h => !h.is_custom).length, 8);
@@ -149,7 +150,7 @@ test("connections: disconnect and reconnect an input, with clear refusals", asyn
   const noTerm = await api(env, "POST", "/api/connections", { from: "input:community", to: "hypothesis:pain_urgency" });
   assert.equal(noTerm.status, 422);
   assert.match(noTerm.body.error, /no term for Community/);
-  assert.equal((await api(env, "POST", "/api/connections", { from: "dataset:signals", to: "input:reviews" })).status, 422);
+  assert.equal((await api(env, "POST", "/api/connections", { from: "dataset:signals", to: "input:reviews" })).status, 200); // collected now
   assert.equal((await api(env, "POST", "/api/connections", { from: "input:pain_words", to: "board:x" })).status, 400);
   assert.equal((await api(env, "POST", "/api/connections", { from: "nonsense", to: "input:x" })).status, 400);
 

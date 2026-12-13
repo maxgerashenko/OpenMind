@@ -118,11 +118,12 @@ INPUTS: list[InputDef] = [
     ),
     InputDef(
         id="reviews", label="Reviews", unit="rating and review count",
-        description="Ratings and review counts of the tools people use today.",
-        read_from="no source yet",
-        status=NOT_COLLECTED,
+        description="Average star rating and number of ratings of the apps and plugins people review today.",
+        read_from="App Store (iTunes Search) and WordPress.org plugin directory, saved with each low-star review",
         per_idea=False,
-        note="Not yet collected: no current source exposes ratings or review counts.",
+        note="Value is the app's average stars (0-5); the rating count and the review's own stars are in the "
+             "text. Market context: reviews are not linked to ideas, so no hypothesis reads it yet. "
+             "Only apps with at least one kept low-star review are covered.",
     ),
 ]
 INPUTS_BY_ID: dict[str, InputDef] = {i.id: i for i in INPUTS}
@@ -136,8 +137,8 @@ SOURCE_PROVIDES: dict[str, list[str]] = {
     "rss": _POST + ["community"],
     "podcast": ["money_mentioned"],
     # Low-star app/plugin reviews: real user voice. "$ mentioned" is deliberately not listed.
-    "applereviews": ["pain_words", "budget_words", "community", "post_age_years"],
-    "wordpressreviews": ["pain_words", "budget_words", "community", "post_age_years"],
+    "applereviews": ["pain_words", "budget_words", "community", "post_age_years", "reviews"],
+    "wordpressreviews": ["pain_words", "budget_words", "community", "post_age_years", "reviews"],
     "empireflippers": ["revenue", "capital"],
     "businessesforsale": [],  # the page exposes titles only (profit sometimes, never revenue/price)
     "microns": ["revenue", "capital"],
@@ -473,6 +474,21 @@ def _listing_revenue(meta: dict[str, Any]) -> tuple[float, str] | None:
     return None
 
 
+def _review_rating(meta: dict[str, Any]) -> tuple[float, str] | None:
+    """(average stars of the app/plugin, readable text) from a review signal's metadata."""
+    avg = meta.get("app_average_rating")
+    if not isinstance(avg, (int, float)) or isinstance(avg, bool) or not 0 < avg <= 5:
+        return None
+    name = meta.get("app_name") or meta.get("plugin_name") or "app"
+    count = meta.get("app_rating_count")
+    parts = [f"{name}: {float(avg):.1f} stars average"]
+    if isinstance(count, (int, float)) and not isinstance(count, bool) and count > 0:
+        parts.append(f"{int(count):,} ratings")
+    if isinstance(meta.get("review_rating"), int):
+        parts.append(f"this review {meta['review_rating']} stars")
+    return round(float(avg), 2), ", ".join(parts)
+
+
 def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, str]]:
     """(input_id, number, text) for every input this signal really carries.
 
@@ -493,6 +509,10 @@ def compute_signal_inputs(signal: RawSignal) -> list[tuple[str, float | None, st
             out.append(("capital", float(ask), f"{_fmt_money(float(ask))} asking price"))
         return out
 
+    if "reviews" in provides:
+        review = _review_rating(signal.metadata)
+        if review:
+            out.append(("reviews", review[0], review[1]))
     if "pain_words" in provides:
         hits = sorted(_tokens(text) & PAIN_KEYWORDS)
         out.append(("pain_words", float(len(hits)), ", ".join(hits)))
