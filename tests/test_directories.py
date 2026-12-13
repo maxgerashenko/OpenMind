@@ -261,3 +261,31 @@ def test_second_run_adds_nothing_and_page_cursor_is_saved(tmp_path):
     second = asyncio.run(run_discovery_pipeline(req, db, Settings(), llm_client=None, crawlers=crawlers))
     assert second.signal_count == 2  # only pages 4 and 5 are new; the company and page 1 are known
     assert db.get_setting("page_cursor:buildinpublic") == "6"
+
+
+# --- Y Combinator: after the first load, only recent launches are returned ---------------------
+
+def test_yc_after_first_load_returns_only_recent_launches_with_overlap():
+    from datetime import datetime, timedelta, timezone
+
+    since = datetime(2026, 12, 13, tzinfo=timezone.utc)
+
+    def rec(i, days_before_since):
+        return {**_YC, "id": i, "slug": f"c{i}", "name": f"C{i}", "launched_at": int((since - timedelta(days=days_before_since)).timestamp())}
+
+    data = [rec(1, 400), rec(2, 20), rec(3, 5), rec(4, -1), {**_YC, "id": 5, "launched_at": None}]
+    out = asyncio.run(_run(YCombinatorCrawler("ua"), lambda req: httpx.Response(200, json=data), since=since.isoformat()))
+    # 14 days of overlap: the mirror can list a company days after its launch date
+    assert [s.external_id for s in out] == ["3", "4", "5"]
+
+
+def test_yc_without_cutoff_returns_everything():
+    data = [{**_YC, "id": i, "launched_at": 1000000000 + i} for i in range(3)]
+    out = asyncio.run(_run(YCombinatorCrawler("ua"), lambda req: httpx.Response(200, json=data)))
+    assert len(out) == 3
+
+
+def test_yc_small_answers_are_not_flagged_as_gone_quiet():
+    from openmind.pipeline import DATE_LIMITED_SOURCES
+
+    assert "ycombinator" in DATE_LIMITED_SOURCES
