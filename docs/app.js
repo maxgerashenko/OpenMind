@@ -431,12 +431,35 @@ function Canvas() {
   }
   wrap.append(h("p", { class: "hint" }, edit ? "Drag from the dot on a node’s right edge to connect. Click any line, then Delete connection (or press Delete). Dashed means not active." : "View only. Dashed means not active."));
   drawEdges(svg, N);
+  requestAnimationFrame(() => packColumns(wrap, N, svg));
   return wrap;
 }
+// Chips differ in height (backfill bar, long names), so fixed steps can overlap. After layout,
+// measure each chip and stack unplaced chips with an even gap; dragged chips are only pushed down if they touch (not saved).
+const CHIP_GAP = 18;
+function packColumns(wrap, N, svg) {
+  if (!wrap.isConnected) return;
+  const el = n => wrap.querySelector(`.node[data-key="${CSS.escape(n.key)}"]`);
+  let changed = false;
+  for (const type of ["source", "input", "hypothesis", "board"]) {
+    const col = N.filter(n => n.type === type).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < col.length; i++) {
+      const prev = col[i - 1], pe = el(prev), ce = el(col[i]);
+      if (!pe || !ce) continue;
+      const min = prev.y + pe.offsetHeight + CHIP_GAP;
+      if (col[i].y < min || !state.pos[col[i].key]) { col[i].y = min; ce.style.top = min + "px"; changed = true; }
+    }
+  }
+  if (!changed) return;
+  const bottom = Math.max(...N.map(n => n.y + (el(n)?.offsetHeight || 0))) + 60;
+  wrap.style.height = Math.max(parseFloat(wrap.style.height) || 0, bottom) + "px";
+  drawEdges(svg, N);
+}
 function Consts() {
-  return h("div", { class: "consts", "aria-label": "Constants" }, h("span", { class: "cl" }, "Constants"),
+  return h("div", { class: "consts", "aria-label": "Constants" },
+    h("button", { class: "btn ghost sm tidy", onclick: () => { state.pos = {}; savePos(); render(); } }, "Tidy layout"), h("span", { class: "cl" }, "Constants"),
     flow.constants.map(c => h("button", { class: "const" + (state.sel?.type === "const" && state.sel.id === c.id ? " on" : ""), onclick: () => select("const", c.id) }, h("span", {}, c.label), h("b", {}, c.value ?? "not set"))),
-    h("span", { class: "grow" }), CrawlControl(), h("button", { class: "btn ghost sm", onclick: () => { state.pos = {}; savePos(); render(); } }, "Tidy layout"));
+    h("span", { class: "grow" }), CrawlControl());
 }
 // Says plainly when the numbers on the canvas are still empty and why.
 function FlowNotice() {
