@@ -76,6 +76,22 @@ def seed_local(db: Database, cfg: dict[str, Any]) -> None:
         _insert(conn, "presets", cfg.get("presets") or [])
         if cfg.get("crawl_query"):
             _insert(conn, "settings", [{"key": "crawl_query", "value": cfg["crawl_query"]}])
+        _insert(conn, "settings", cfg.get("crawl_state") or [])
+
+
+CRAWL_STATE_PREFIXES = ("last_crawl:", "backfill_to:", "backfill_at:", "backfill_slow:", "fetched_history:")
+
+
+def push_crawl_state(client: "RunnerClient", db: Database, before: dict[str, str]) -> int:
+    """Write per-source crawl state that changed during a local crawl back to the Worker."""
+    with db._connect() as conn:
+        rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    n = 0
+    for key, value in rows:
+        if key.startswith(CRAWL_STATE_PREFIXES) and before.get(key) != value:
+            client.set_setting(key, value)
+            n += 1
+    return n
 
 
 def _rows(path: Path, table: str, run_id: str) -> list[dict[str, Any]]:

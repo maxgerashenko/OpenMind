@@ -4,6 +4,11 @@
 //   GET     /api/runner/config          what a crawl reads: query, sources, connections, custom boards
 //   POST    /api/runner/ingest          one run's rows, uploaded in two steps (raw signals first, then results)
 export const RUNNER_SETTING_KEYS = ["crawl_request", "mac_runner", "mac_heartbeat", "mac_last_nightly"];
+// Per-source crawl state (last crawl time, backfill position and pace). The Mac crawls in a temporary
+// database, so it reads these from /config and writes them back here after each run.
+export const CRAWL_STATE_PREFIXES = ["last_crawl:", "backfill_to:", "backfill_at:", "backfill_slow:", "fetched_history:"];
+export const isRunnerSettingKey = k => RUNNER_SETTING_KEYS.includes(k)
+  || CRAWL_STATE_PREFIXES.some(p => k.startsWith(p) && /^[a-z0-9_]{1,40}$/.test(k.slice(p.length)));
 // Tables a crawl writes. Rows may only belong to the run named in the request.
 export const INGEST_TABLES = ["runs", "signals", "run_sources", "signal_inputs", "run_flow",
   "pain_points", "ideas", "idea_inputs", "idea_matches", "idea_match_checks"];
@@ -66,8 +71,11 @@ export async function ingest(db, body) {
 async function config(db) {
   const all = t => db.prepare(`SELECT * FROM ${t}`).all().then(r => r.results ?? []);
   const q = await db.prepare("SELECT value FROM settings WHERE key = 'crawl_query'").all();
+  const st = await db.prepare("SELECT key, value FROM settings WHERE " + CRAWL_STATE_PREFIXES.map(() => "key LIKE ?").join(" OR "))
+    .bind(...CRAWL_STATE_PREFIXES.map(p => p + "%")).all();
   return {
     crawl_query: q.results?.[0]?.value ?? null,
+    crawl_state: (st.results ?? []).filter(r => isRunnerSettingKey(r.key)),
     sources: await all("sources"), flow_edges: await all("flow_edges"), presets: await all("presets"),
   };
 }
@@ -77,9 +85,9 @@ export async function handleRunner(request, env, pathname) {
   if (!(await runnerAuthorized(request, env))) return json({ error: "unauthorized" }, 401);
   const db = env.DB, method = request.method;
   try {
-    const m = /^\/api\/runner\/settings\/([\w]+)$/.exec(pathname);
+    const m = /^\/api\/runner\/settings\/([\w:]+)$/.exec(pathname);
     if (m) {
-      if (!RUNNER_SETTING_KEYS.includes(m[1])) throw new RunnerError("unknown setting", 404);
+      if (!isRunnerSettingKey(m[1])) throw new RunnerError("unknown setting", 404);
       if (method === "GET") {
         const r = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(m[1]).all();
         return json({ value: r.results?.[0]?.value ?? null });
