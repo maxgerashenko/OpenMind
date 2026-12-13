@@ -58,6 +58,8 @@ BACKFILL_PREFIX = "backfill_from:"
 BACKFILL_DAYS = 365
 BACKFILL_SLICE_DAYS = 30
 BACKFILL_SOURCES = {"hackernews"}
+BACKFILL_MIN_GAP = timedelta(hours=3)  # at least this long between two backfill slices of a source
+BACKFILL_AT_PREFIX = "backfill_at:"
 
 
 def _backfill_windows(
@@ -71,6 +73,13 @@ def _backfill_windows(
         sid = src.value
         if sid not in BACKFILL_SOURCES or sid in since:
             continue
+        last = db.get_setting(BACKFILL_AT_PREFIX + sid)
+        if last:
+            try:
+                if now - datetime.fromisoformat(last) < BACKFILL_MIN_GAP:
+                    continue  # too soon after the previous slice: skip this source this run
+            except ValueError:
+                pass
         start = now - timedelta(days=BACKFILL_DAYS)
         raw = db.get_setting(BACKFILL_PREFIX + sid)
         if raw:
@@ -137,6 +146,14 @@ async def run_discovery_pipeline(
     try:
         since = _since_map(request, db)
         windows = _backfill_windows(request, db, since, started_at)
+        # A backfill source that is still inside its 3 h gap sits this run out.
+        waiting = {
+            src.value for src in request.sources
+            if src.value in BACKFILL_SOURCES and src.value not in since
+            and src.value not in windows and not request.full_crawl
+        }
+        if waiting:
+            request = request.model_copy(update={"sources": [x for x in request.sources if x.value not in waiting]})
         extra = {k: {"since": v.isoformat()} for k, v in since.items()}
         for k, (a, b) in windows.items():
             extra[k] = {"since": a.isoformat(), "until": b.isoformat()}
@@ -182,6 +199,7 @@ async def run_discovery_pipeline(
             if sid in windows and windows[sid][1] < started_at:
                 # more slices to go: next run continues where this one stopped
                 db.set_setting(BACKFILL_PREFIX + sid, windows[sid][1].isoformat())
+                db.set_setting(BACKFILL_AT_PREFIX + sid, started_at.isoformat())
             else:
                 db.set_setting(LAST_CRAWL_PREFIX + sid, started_at.isoformat())
         db.save_signal_inputs(run.id, signals)

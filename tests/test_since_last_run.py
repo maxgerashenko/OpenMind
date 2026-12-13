@@ -43,8 +43,12 @@ def test_first_run_backfills_a_year_in_slices(tmp_path):
     assert span == timedelta(days=30)
     assert db.get_setting("last_crawl:hackernews") is None  # still backfilling
     assert db.get_setting("backfill_from:hackernews") == cfg["until"]
+    # a second try inside 3 hours is skipped: the crawler is not called at all
+    _, skipped = _run(db, [])
+    assert skipped.config_seen is None
+    db.set_setting("backfill_at:hackernews", (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat())
     _, c2 = _run(db, [])
-    assert c2.config_seen["since"] == cfg["until"]  # next night continues
+    assert c2.config_seen["since"] == cfg["until"]  # next attempt continues
 
 
 def test_backfill_finishes_then_goes_incremental(tmp_path):

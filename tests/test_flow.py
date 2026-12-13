@@ -290,6 +290,7 @@ async def test_a_disconnected_input_changes_the_next_run_and_survives_reseeding(
     settings = Settings(db_path=path, llm_provider="heuristic")
     req = CrawlRequest(query="billing", sources=[SourceType.HACKER_NEWS], max_ideas=1)
     db = Database(path)
+    db.set_setting("last_crawl:hackernews", "2019-01-01T00:00:00+00:00")  # not a first-time backfill
     before = await run_discovery_pipeline(req, db=db, settings=settings, crawlers=_crawlers())
     db.set_flow_edge("input", "budget_words", "hypothesis", "willingness_to_pay", False, "me@example.com")
 
