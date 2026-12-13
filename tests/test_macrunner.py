@@ -7,7 +7,7 @@ import pytest
 
 from openmind.llm import ClaudeCodeLLMClient
 from openmind.macrunner import (
-    NIGHTLY_KEY, REQUEST_KEY, RUNNER_KEY, latest_nightly_slot, run_once,
+    NIGHTLY_KEY, REQUEST_KEY, RUNNER_KEY, in_backfill_window, latest_nightly_slot, run_backfill_slice, run_once,
 )
 from openmind.storage.db import Database
 
@@ -75,6 +75,38 @@ def test_does_not_start_while_another_run_is_marked_running(db):
     assert "skipping" in run_once(db, lambda q: "x", utc(2026, 12, 10, 15, 5))
     # A run stuck for over 3 hours (Mac crashed) no longer blocks.
     assert "finished" in run_once(db, lambda q: "x", utc(2026, 12, 10, 19, 0))
+
+
+def test_backfill_window_is_1_to_8_am_new_york_in_winter_and_summer():
+    assert not in_backfill_window(utc(2026, 12, 13, 5, 59))   # 0:59 EST
+    assert in_backfill_window(utc(2026, 12, 13, 6, 5))        # 1:05 EST
+    assert in_backfill_window(utc(2026, 12, 13, 12, 5))       # 7:05 EST
+    assert not in_backfill_window(utc(2026, 12, 13, 13, 5))   # 8:05 EST
+    assert in_backfill_window(utc(2026, 7, 13, 5, 5))         # 1:05 EDT
+    assert not in_backfill_window(utc(2026, 7, 13, 12, 5))    # 8:05 EDT
+
+
+def test_backfill_slice_runs_one_source_inside_the_window_only(db):
+    calls = []
+    crawl = lambda sources: calls.append(sources) or "run1"
+    assert "window" in run_backfill_slice(db, crawl, utc(2026, 12, 13, 14, 5))
+    assert calls == []
+    assert "finished" in run_backfill_slice(db, crawl, utc(2026, 12, 13, 7, 5))
+    assert calls == [["hackernews"]]
+    # the crawl records its start; the next tick inside the hour gap does nothing
+    db.set_setting("backfill_at:hackernews", "2026-12-13T07:05:00+00:00")
+    assert "due" in run_backfill_slice(db, crawl, utc(2026, 12, 13, 7, 40))
+    db.set_setting(RUNNER_KEY, json.dumps({"state": "finished"}))
+    assert "finished" in run_backfill_slice(db, crawl, utc(2026, 12, 13, 8, 6))
+    assert len(calls) == 2
+
+
+def test_backfill_slice_waits_for_a_running_crawl_and_stops_when_done(db):
+    db.set_setting(RUNNER_KEY, json.dumps({"state": "running", "updated_at": "2026-12-13T07:00:00Z"}))
+    assert "running" in run_backfill_slice(db, lambda s: "x", utc(2026, 12, 13, 7, 5))
+    db.set_setting(RUNNER_KEY, "")
+    db.set_setting("last_crawl:hackernews", "2026-12-13T06:00:00+00:00")  # backfill finished
+    assert "due" in run_backfill_slice(db, lambda s: "x", utc(2026, 12, 13, 8, 5))
 
 
 def test_claude_code_client_runs_headless_without_api_key(tmp_path, monkeypatch):

@@ -116,3 +116,49 @@ def run_once(
         return f"Crawl ({job.trigger}) failed: {str(exc)[:200]}"
     _set_state(db, _now(), state="finished", run_id=run_id, error="")
     return f"Crawl ({job.trigger}) finished: run {run_id}."
+
+
+# Overnight backfill: one 7-day slice an hour while it is 1:00-8:00 AM in New York. A launchd job
+# calls this every hour; outside the window, or inside a source's gap, it does nothing.
+BACKFILL_FIRST_HOUR = 1
+BACKFILL_LAST_HOUR = 7  # last slice starts in the 7:xx hour, so the window closes by 8:00
+
+
+def in_backfill_window(now: datetime) -> bool:
+    return BACKFILL_FIRST_HOUR <= now.astimezone(NY).hour <= BACKFILL_LAST_HOUR
+
+
+def run_backfill_slice(
+    db: Database,
+    crawl: Callable[[list[str]], str | None],
+    now: datetime | None = None,
+    force: bool = False,
+) -> str:
+    """One hourly tick: crawl one backfill slice for the sources that still have history to fetch.
+
+    `force` ignores the 1-8 AM window (never the per-source gap or the busy check).
+    """
+    from openmind.pipeline import BACKFILL_AT_PREFIX, BACKFILL_SOURCES, _in_gap, backfill_pending
+
+    now = now or _now()
+    if not force and not in_backfill_window(now):
+        return "Outside the 1-8 AM New York backfill window."
+    state = _load(db, RUNNER_KEY)
+    if state.get("state") == "running":
+        updated = state.get("updated_at") or ""
+        if updated and now - datetime.fromisoformat(updated.replace("Z", "+00:00")) < timedelta(hours=3):
+            return "Another crawl is running; skipping this slice."
+    pending = [s for s in backfill_pending(db, sorted(BACKFILL_SOURCES)) if not _in_gap(db, s, now)]
+    if not pending:
+        return "No backfill slice due."
+    db.set_setting(RUNNER_KEY, json.dumps({
+        "state": "running", "trigger": "backfill", "started_at": _iso(now),
+        "updated_at": _iso(now), "run_id": None, "error": "",
+    }))
+    try:
+        run_id = crawl(pending)
+    except Exception as exc:
+        _set_state(db, _now(), state="failed", error=str(exc)[:300])
+        return f"Backfill slice failed: {str(exc)[:200]}"
+    _set_state(db, _now(), state="finished", run_id=run_id, error="")
+    return f"Backfill slice ({', '.join(pending)}) finished: run {run_id}."

@@ -8,6 +8,7 @@ Mac crawls into a temp local DB -> uploads raw signals first, then results -> Wo
 ```
 
 * **Starts at:** 1:00 AM New York (written in the Mac's own clock by `install.sh`), at login, and when the site calls through the tunnel. If the Mac is asleep at 1:00 the crawl runs on wake. If it is off, a request waits until the Mac is on and you log in.
+* **Overnight backfill:** a second job (`com.openmind.backfill`) runs every hour at :05 and crawls one 7-day slice of history (Hacker News) when it is 1:00-8:00 AM New York. The 1:00 nightly crawl does the first slice, the hourly job does about six more, so roughly 7 a night and 4 nights for 6 months. Slices wait 55 min apart; a rate limit (429/403) doubles the wait and halves the slice. Log: `~/Library/Logs/openmind-backfill.log`. Test: `bash scripts/mac/run.sh mac-backfill --force`.
 * **Local server:** `openmind mac-serve` listens on `127.0.0.1:8787` only. Its one action, `POST /run-now`, needs the trigger key and cannot take parameters.
 * **Tunnel:** `cloudflared` runs the tunnel `openmind-mac` from the token in the Keychain.
 * **LLM:** `OPENMIND_LLM_PROVIDER=claude_code` runs `claude -p` (Claude Code, headless, no tools) on your Claude subscription; API-key variables are stripped. Use `ollama` for a local model, `heuristic` for none. Each run records which one was used.

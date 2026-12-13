@@ -1,5 +1,5 @@
 #!/bin/bash
-for j in nightly server tunnel runner; do
+for j in nightly backfill server tunnel runner; do
   launchctl bootout "gui/$(id -u)/com.openmind.$j" 2>/dev/null || true
   rm -f "$HOME/Library/LaunchAgents/com.openmind.$j.plist"
 done
