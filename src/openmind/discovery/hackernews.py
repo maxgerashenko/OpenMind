@@ -11,6 +11,7 @@ from openmind.models import RawSignal, SourceType
 logger = logging.getLogger(__name__)
 
 HN_SEARCH_URL = "https://hn.algolia.com/api/v1/search"
+SLICE_LIMIT = 60  # posts per date slice (backfill): a week of HN is far bigger than the nightly limit
 
 
 class HackerNewsCrawler(BaseCrawler):
@@ -41,6 +42,9 @@ class HackerNewsCrawler(BaseCrawler):
                 pass
         seen_ids: set[str] = set()
 
+        # A one-week slice needs a real sample; the nightly top-up keeps the small limit.
+        if until_ts:
+            limit = max(limit, SLICE_LIMIT)
         # Each batch gets its own share of the limit. Before, the story batch asked for the
         # whole limit and filled it, so the Ask HN and comment batches never ran.
         ask_quota = max(1, limit // 4)
@@ -60,6 +64,10 @@ class HackerNewsCrawler(BaseCrawler):
         ]
 
         for params, quota in search_batches:
+            # Algolia matches every word of the query by default, so a phrase like "small business
+            # pain points" found almost nothing in a one-week slice. Optional words give a ranked
+            # match on any of them.
+            params["optionalWords"] = params["query"]
             if since_ts:
                 params["numericFilters"] = f"created_at_i>{since_ts}" + (
                     f",created_at_i<={until_ts}" if until_ts else ""

@@ -402,14 +402,17 @@
       "unit": "USD asking price"
     },
     {
-      "description": "Ratings and review counts of the tools people use today.",
+      "description": "Average star rating and number of ratings of the apps and plugins people review today.",
       "id": "reviews",
       "label": "Reviews",
-      "note": "Not yet collected: no current source exposes ratings or review counts.",
+      "note": "Value is the app's average stars (0-5); the rating count and the review's own stars are in the text. Market context: reviews are not linked to ideas, so no hypothesis reads it yet. Only apps with at least one kept low-star review are covered.",
       "per_idea": false,
-      "provided_by": [],
-      "read_from": "no source yet",
-      "status": "not_collected",
+      "provided_by": [
+        "applereviews",
+        "wordpressreviews"
+      ],
+      "read_from": "App Store (iTunes Search) and WordPress.org plugin directory, saved with each low-star review",
+      "status": "collected",
       "unit": "rating and review count"
     }
   ],
@@ -418,7 +421,8 @@
       "pain_words",
       "budget_words",
       "community",
-      "post_age_years"
+      "post_age_years",
+      "reviews"
     ],
     "businessesforsale": [],
     "buymicrostartups": [
@@ -478,7 +482,8 @@
       "pain_words",
       "budget_words",
       "community",
-      "post_age_years"
+      "post_age_years",
+      "reviews"
     ]
   }
 }
