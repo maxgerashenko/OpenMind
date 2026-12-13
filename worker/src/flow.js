@@ -234,7 +234,8 @@ export async function getFlow(db) {
   const [boards, edgeRows, sources, bySource, setting, inputStats, lastSources, backfillRows] = await Promise.all([
     loadBoards(db, customs),
     loadEdges(db),
-    all(db, "SELECT id, name, description, url, enabled FROM sources ORDER BY created_at, id"),
+    // SELECT *: inactive_reason (migration 0015) may not exist yet on a database that was not migrated.
+    all(db, "SELECT * FROM sources ORDER BY created_at, id"),
     all(db, "SELECT source, COUNT(*) AS n, MAX(crawled_at) AS last FROM signals GROUP BY source"),
     all(db, "SELECT value FROM settings WHERE key = 'crawl_query'"),
     all(db, "SELECT input_id, source, COUNT(*) AS n, SUM(CASE WHEN value_num > 0 THEN 1 ELSE 0 END) AS positive, AVG(value_num) AS avg FROM signal_inputs GROUP BY input_id, source"),
@@ -255,6 +256,7 @@ export async function getFlow(db) {
     edges.push({ id: edgeId("source", s.id, "dataset", DATASET), kind: "source_dataset", from: { type: "source", id: s.id }, to: { type: "dataset", id: DATASET }, active: !!s.enabled });
     return {
       id: s.id, name: s.name, description: s.description, url: s.url, enabled: !!s.enabled,
+      inactive_reason: s.inactive_reason ?? "",
       has_crawler: s.id in flowDef.source_provides,
       provides: flowDef.source_provides[s.id] ?? [],
       signals: statBySource.get(s.id)?.n ?? 0,

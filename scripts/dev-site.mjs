@@ -61,15 +61,17 @@ function seed(sqlite, bare) {
   run("INSERT INTO settings VALUES ('backfill_to:hackernews', ?)", new Date(Date.now() - 40 * 864e5).toISOString()); // sample: backfill 21% done
   const sources = [
     ["hackernews", "Hacker News", "Ask HN and Show HN threads", "https://news.ycombinator.com", 1],
-    ["reddit", "Reddit", "Small business and freelance subreddits", "https://www.reddit.com", 1],
+    ["reddit", "Reddit", "Small business and freelance subreddits", "https://www.reddit.com", 1, "Waiting for Reddit API approval"],
     ["web", "Web search", "Blog posts and forum threads", "", 1],
-    ["rss", "RSS feeds", "Founder blogs", "", 0],
+    ["rss", "RSS feeds", "Founder blogs", "", 0, "No feeds added yet"],
+    ["flippa", "Flippa", "Business marketplace. Not crawled: the terms of service forbid it.", "https://flippa.com/search", 0, "Terms forbid crawling without written permission"],
+    ["dealslide", "DealSlide (mobile apps)", "Mobile apps for sale.", "https://dealslide.com", 0, "Blocked by the site's bot check"],
     ["microns", "Microns.io", "Micro-startups for sale", "https://www.microns.io", 1],
     ["empireflippers", "Empire Flippers", "Online businesses for sale", "https://empireflippers.com", 1],
     ["sample-forum", "Sample Forum", "Added by hand, no crawler yet", "https://forum.example.com", 1],
   ];
-  sources.forEach(([id, name, desc, url, on], i) =>
-    run("INSERT INTO sources (id, name, description, url, enabled, config_json, created_at) VALUES (?, ?, ?, ?, ?, '{}', ?)", id, name, desc, url, on, `2026-12-0${1 + i}T00:00:00Z`));
+  sources.forEach(([id, name, desc, url, on, why = ""], i) =>
+    run("INSERT INTO sources (id, name, description, url, enabled, config_json, created_at, inactive_reason) VALUES (?, ?, ?, ?, ?, '{}', ?, ?)", id, name, desc, url, on, `2026-12-0${1 + i}T00:00:00Z`, why));
   const days = ["05", "06", "07", "08", "09", "10"];
   days.forEach((d, i) => run(
     "INSERT INTO runs (id, query, sources_json, preset_id, status, llm_provider, signal_count, pain_point_count, idea_count, created_at) VALUES (?, 'small business pain points', '[]', 'bootstrapped_micro_saas', 'completed', 'heuristic', ?, 6, 6, ?)",

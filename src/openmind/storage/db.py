@@ -23,6 +23,8 @@ from openmind.models import (
 from openmind.sources import (
     CRAWL_QUERY_KEY,
     DEFAULT_CRAWL_QUERY,
+    INACTIVE_REASON_SEED_SQL,
+    INACTIVE_REASONS,
     SEED_ROWS,
     SEED_SQL,
     SETTINGS_SEED_ROWS,
@@ -138,7 +140,8 @@ CREATE TABLE IF NOT EXISTS sources (
     url TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1,
     config_json TEXT NOT NULL DEFAULT '{}',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    inactive_reason TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -213,6 +216,13 @@ class Database:
             # Idempotent seed: never overwrites rows that were edited in the table.
             for row in SEED_ROWS:
                 conn.execute(SEED_SQL, row)
+            # sources gained the "why it is not collecting" label after it first shipped (migration 0015).
+            try:
+                conn.execute("ALTER TABLE sources ADD COLUMN inactive_reason TEXT NOT NULL DEFAULT ''")
+            except Exception as e:  # column already there
+                if "duplicate column" not in str(e).lower():
+                    raise
+            conn.executemany(INACTIVE_REASON_SEED_SQL, [(reason, sid) for sid, reason in INACTIVE_REASONS.items()])
             # One batch (one round trip on D1); OR IGNORE keeps connections edited in the app.
             conn.executemany(FLOW_EDGE_SEED_SQL, flow_edge_seed_rows())
             # run_sources gained health columns after it first shipped (migration 0008).

@@ -320,3 +320,8 @@ table.rank.two tr.r3 td.heat{border-radius:4px;font-size:.85rem}
 /* per-source health flags */
 .hflag{display:inline-block;background:var(--warn-s);color:var(--warn);border-radius:99px;padding:.05rem .55rem;font-size:.78rem;margin:0 .3rem .2rem 0}
 .hok{color:var(--muted);font-size:.85rem}.hbad{color:var(--warn);font-weight:600}
+
+/* Why a source is not collecting (sources.inactive_reason): amber label on the Flow chip, the source pane and the sources list. */
+.node .nwhy{margin-top:.3rem;font-size:.72rem;line-height:1.25;color:var(--warn);background:var(--warn-s);border-radius:6px;padding:.15rem .4rem}
+.pane .why{display:flex;flex-direction:column;gap:.1rem;background:var(--warn-s);color:var(--warn);padding:.55rem .9rem;border-radius:var(--r);margin:.6rem 0;font-size:.92rem}.pane .why b{font-size:.74rem;text-transform:uppercase;letter-spacing:.04em;font-weight:600;opacity:.85}
+.prow small.whyl{display:block;color:var(--warn)}
