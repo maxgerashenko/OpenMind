@@ -31,6 +31,15 @@ logger = logging.getLogger(__name__)
 
 API_URL = "https://trustmrr.com/api/v1/startups"
 PAGE_SIZE = 10  # API maximum
+# Categories Max does not want (matched case-insensitively as substrings of the TrustMRR category).
+EXCLUDED_CATEGORIES = ("crypto", "content creation", "fintech", "hardware", "no-code", "no code", "nocode")
+
+
+def is_excluded_category(category: object) -> bool:
+    text = str(category or "").lower()
+    return any(term in text for term in EXCLUDED_CATEGORIES)
+
+
 NOT_CONNECTED = (
     "TrustMRR is not connected: add the TRUSTMRR_API_KEY secret (a key starting with tmrr_) "
     "to enable this source."
@@ -71,6 +80,8 @@ class TrustMRRCrawler(BaseCrawler):
         margin = row.get("profitMarginLast30Days")
         profit = round(monthly * margin / 100, 2) if monthly is not None and isinstance(margin, (int, float)) else None
         category = row.get("category")
+        if is_excluded_category(category):
+            return None
         facts = [f"{name}: verified revenue startup"]
         if category:
             facts.append(f"category {category}")

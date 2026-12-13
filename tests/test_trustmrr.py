@@ -98,3 +98,13 @@ def test_start_page_rotates_by_date():
     a = c._start_page(60, 14030, date(2026, 12, 13))
     b = c._start_page(60, 14030, date(2026, 12, 14))
     assert 1 <= a <= 1403 and (b - a) % 1403 == 60
+
+
+def test_excluded_categories_are_dropped():
+    def handler(req):
+        rows = [_row(1, category="Crypto"), _row(2, category="Content Creation"), _row(3, category="Fintech"),
+                _row(4, category="Hardware"), _row(5, category="No-Code"), _row(6, category="SaaS")]
+        return httpx.Response(200, json={"data": rows, "meta": {"total": 6, "hasMore": False}})
+
+    out = asyncio.run(_run(_crawler(), handler))
+    assert [s.external_id for s in out] == ["app-6"]
