@@ -235,7 +235,7 @@ export async function getFlow(db) {
       signals: statBySource.get(s.id)?.n ?? 0,
       last_crawled_at: statBySource.get(s.id)?.last ?? null,
       backfill: backfillProgress(s.id, crawlSettings),
-      last_run: lr ? { status: lr.status, signal_count: lr.signal_count, error: lr.error } : null,
+      last_run: lr ? { status: lr.status, signal_count: lr.signal_count, error: lr.error, returned: lr.returned ?? null, dated: lr.dated ?? null, engaged: lr.engaged ?? null } : null,
     };
   });
 
@@ -410,7 +410,7 @@ export async function getStats(db, params) {
     runs: runs.map(r => ({
       run_id: r.id, created_at: r.created_at, completed_at: r.completed_at, query: r.query, status: r.status, error: r.error,
       scoring_mode: r.llm_provider, signals: r.signal_count, pain_points: r.pain_point_count, ideas: r.idea_count,
-      sources: runSources.filter(s => s.run_id === r.id).map(s => ({ source_id: s.source_id, status: s.status, signals: s.signal_count, error: s.error })),
+      sources: runSources.filter(s => s.run_id === r.id).map(s => ({ source_id: s.source_id, status: s.status, signals: s.signal_count, error: s.error, returned: s.returned ?? null, dated: s.dated ?? null, engaged: s.engaged ?? null })),
     })),
     score_by_run: Object.fromEntries(boards.map(b => [b.id, runSeries(runs, ideas, b).map(({ run_id, created_at, best, avg, ideas: count }) => ({ run_id, created_at, best, avg, ideas: count }))])),
     signals_by_source: [
