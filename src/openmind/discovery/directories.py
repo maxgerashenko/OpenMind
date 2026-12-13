@@ -8,7 +8,7 @@ Neither source gives a date that is safe to cut on, so signals carry no publish 
 means "not stored before": the pipeline drops every (source, external_id) an earlier run saved.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -31,12 +31,17 @@ class YCombinatorCrawler(BaseCrawler):
     The mirror can list a company a day or more after its launch date, so that date is kept in
     metadata (`launched_at`) and NOT used as published_at: a since-last-run cutoff on it would drop
     late arrivals for good. External id = YC's own company id.
+
+    After the first load only companies launched since the last crawl, minus OVERLAP_DAYS, are
+    returned (a company without a launch date is always returned). The overlap covers the mirror's
+    delay; repeats inside it are dropped by the (source, id) rule. `openmind crawl --full` reads all.
     """
 
     source_type = SourceType.Y_COMBINATOR
     DATA_URL = "https://raw.githubusercontent.com/yc-oss/api/main/companies/all.json"
+    OVERLAP_DAYS = 14
 
-    def parse_companies(self, data: object, query: str) -> list[RawSignal]:
+    def parse_companies(self, data: object, query: str, newer_than: datetime | None = None) -> list[RawSignal]:
         out: list[RawSignal] = []
         seen: set[str] = set()
         for rec in data if isinstance(data, list) else []:
@@ -48,6 +53,9 @@ class YCombinatorCrawler(BaseCrawler):
             seen.add(str(cid))
             one_liner = str(rec.get("one_liner") or "").strip()
             launched = rec.get("launched_at")
+            has_date = isinstance(launched, (int, float)) and not isinstance(launched, bool) and launched > 0
+            if newer_than and has_date and datetime.fromtimestamp(launched, tz=timezone.utc) <= newer_than:
+                continue
             meta = {
                 "signal_kind": SignalKind.COMPANY,
                 "batch": rec.get("batch"),
@@ -63,7 +71,7 @@ class YCombinatorCrawler(BaseCrawler):
                 "is_hiring": rec.get("isHiring"),
                 "launched_at": (
                     datetime.fromtimestamp(launched, tz=timezone.utc).isoformat()
-                    if isinstance(launched, (int, float)) and not isinstance(launched, bool) and launched > 0 else None
+                    if has_date else None
                 ),
             }
             out.append(RawSignal(
@@ -93,7 +101,15 @@ class YCombinatorCrawler(BaseCrawler):
             logger.warning("%s crawl failed: %s", self.source_type.value, exc)
             self.note_error(exc)
             return []
-        return self.parse_companies(data, query)
+        newer_than = None
+        try:
+            since = datetime.fromisoformat(str(config["since"])) if config.get("since") else None
+        except ValueError:
+            since = None
+        if since:
+            since = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+            newer_than = since - timedelta(days=self.OVERLAP_DAYS)
+        return self.parse_companies(data, query, newer_than)
 
 
 class BuildInPublicCrawler(BaseCrawler):

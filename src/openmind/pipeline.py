@@ -100,7 +100,8 @@ BACKFILL_SOURCES = {"hackernews"}
 # Sources that return only items newer than their last crawl. A small or empty answer is normal for
 # them, so the "Went quiet" check does not compare their counts. The podcast reads its archive once
 # and then only new episodes (about one a week).
-DATE_LIMITED_SOURCES = BACKFILL_SOURCES | {"podcast"}
+# Y Combinator returns the whole directory once, then only recent launches.
+DATE_LIMITED_SOURCES = BACKFILL_SOURCES | {"podcast", "ycombinator"}
 BACKFILL_MIN_GAP = timedelta(minutes=55)  # between two slices of a source: one per hour, with slack for the run time (doubles per back-off level)
 BACKFILL_DELAY = 3.0  # seconds between requests to one host while backfilling ...
 BACKFILL_JITTER = 42.0  # ... plus up to this much random: 3 to 45 s (both double per back-off level)
