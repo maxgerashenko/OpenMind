@@ -659,9 +659,9 @@ function IdeaPane(id, head) {
       : h("p", { class: "note" }, "Not recorded for this run. Input values are saved from the next crawl on."),
     sec("Who it is for", i.target_icp), sec("Problem", i.problem), sec("Solution", i.solution), sec("Money", i.monetization), sec("First customers", i.distribution_wedge), sec("MVP scope", i.mvp_scope),
     i.tags?.length ? h("div", {}, i.tags.map(t => h("span", { class: "tag" }, t))) : null,
-    h("h3", {}, "Evidence"),
-    d.evidence.length ? h("p", { class: "sub" }, "Per post: the input values it carries. Dimmed ones are not used by any hypothesis score.") : null,
-    d.evidence.length ? h("ul", { class: "ev" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}`), PostInputs(e, used))))
+    h("h3", {}, (n => `Signals (${n} ${n === 1 ? "post" : "posts"} behind this idea)`)(d.evidence.length || i.source_urls?.length || 0)),
+    d.evidence.length ? h("p", { class: "sub" }, "Each signal is one crawled post. Its chips are the input values it carries; dimmed ones are not used by any hypothesis score.") : null,
+    d.evidence.length ? h("ul", { class: "ev sigs" }, d.evidence.map(e => h("li", {}, ext(e.url, e.title || e.url), h("span", { class: "sub" }, ` · ${source(e.source)?.name || e.source}${e.upvotes ? " · " + num(e.upvotes) + " upvotes" : ""}${e.comments ? " · " + num(e.comments) + " comments" : ""}${e.published_at ? " · posted " + fmtDate(e.published_at) : ""}`), PostInputs(e, used))))
       : i.source_urls?.length ? h("ul", { class: "ev" }, i.source_urls.map(u => h("li", {}, ext(u)))) : h("p", { class: "sub" }, "No linked posts."),
     h("h3", {}, "Real apps linked to this idea"),
     d.linked_apps?.length ? h("ul", { class: "ev" }, d.linked_apps.map(a => h("li", {}, ext(a.url, a.name),

@@ -315,3 +315,4 @@ table.rank.two tr.r3 td.heat{border-radius:4px;font-size:.85rem}
 .consts .tidy{flex:none;margin-right:.5rem}
 .ev .pin{margin:.15rem 0 .4rem;display:flex;flex-wrap:wrap;gap:.25rem;word-break:normal}
 .tag.off{opacity:.45;text-decoration:line-through}
+.ev.sigs{list-style:none;padding:0}.ev.sigs li{border:1px solid var(--line);border-radius:.5rem;padding:.5rem .65rem;margin:.4rem 0}
