@@ -67,6 +67,18 @@ test("ingest: raw signals first, results second, upserts safely", async () => {
   assert.equal(t.sqlite.prepare("SELECT COUNT(*) n FROM signals").get().n, 2);
 });
 
+test("ingest: input rows of a repeat post (ignored signal) are not written", async () => {
+  const t = setup();
+  const late = "2026-12-14T00:00:00Z"; // the unique rule covers rows crawled since migration 0007
+  const inp = (sid, rid) => ({ signal_id: sid, run_id: rid, source: "hackernews", input_id: "upvotes", value_num: 3, value_text: "" });
+  await t.call("POST", "/api/runner/ingest", { run_id: "r1", tables: { runs: [run("r1")], signals: [{ ...sig("s1", "r1"), crawled_at: late }], signal_inputs: [inp("s1", "r1")] } });
+  // Same post (same source + external id) again in a later run, under a new signal id.
+  const again = { ...sig("s9", "r2"), external_id: "s1", crawled_at: late };
+  await t.call("POST", "/api/runner/ingest", { run_id: "r2", tables: { runs: [run("r2")], signals: [again], signal_inputs: [inp("s9", "r2")] } });
+  assert.equal(t.sqlite.prepare("SELECT COUNT(*) n FROM signals").get().n, 1);
+  assert.equal(t.sqlite.prepare("SELECT COUNT(*) n FROM signal_inputs").get().n, 1);
+});
+
 test("ingest refuses other runs, unknown tables/columns and bad values", async () => {
   const t = setup();
   const post = tables => t.call("POST", "/api/runner/ingest", { run_id: "r1", tables });

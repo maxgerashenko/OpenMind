@@ -59,6 +59,13 @@ export async function ingest(db, body) {
       const verb = table === "runs"
         ? `INSERT INTO runs (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")}) ON CONFLICT(id) DO UPDATE SET ${keys.filter(k => k !== "id").map(k => `${k}=excluded.${k}`).join(",")}`
         : `INSERT ${table === "signals" ? "OR IGNORE" : "OR REPLACE"} INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`;
+      if (table === "signal_inputs") {
+        // A post an earlier run already stored is ignored above (same source + post id, new signal id).
+        // Its input rows would be orphans, so they are written only when their signal is stored.
+        stmts.push(db.prepare(`INSERT OR REPLACE INTO signal_inputs (${keys.join(",")}) SELECT ${keys.map(() => "?").join(",")} WHERE EXISTS (SELECT 1 FROM signals WHERE id = ?)`)
+          .bind(...keys.map(k => row[k]), row.signal_id));
+        continue;
+      }
       stmts.push(db.prepare(verb)
         .bind(...keys.map(k => row[k])));
     }
