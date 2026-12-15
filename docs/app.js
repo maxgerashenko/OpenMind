@@ -111,9 +111,19 @@ function use(path) {
   }
   return c;
 }
+// Sources order: 1) collecting ones, most signals first; 2) not collecting but with a reason label; 3) not collecting, no reason.
+// Same-group ties keep the server order (sort is stable).
+function sourceGroup(x) {
+  if (x.enabled && x.signals > 0 && x.last_run?.status !== "failed") return 0;
+  return inactiveReason(x) ? 1 : 2;
+}
+function sortSources(list) {
+  return [...list].sort((a, b) => sourceGroup(a) - sourceGroup(b) || (sourceGroup(a) === 0 ? (b.signals || 0) - (a.signals || 0) : 0));
+}
 async function loadFlow() {
   try {
     flow = await api("GET", "/api/flow"); flowError = null;
+    flow.sources = sortSources(flow.sources);
     if (!flow.boards.some(b => b.id === state.board)) state.board = flow.default_board;
   } catch (e) { flowError = e.message; }
 }
