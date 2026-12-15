@@ -124,7 +124,6 @@ CREATE TABLE IF NOT EXISTS signal_inputs (
     value_text TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (signal_id, input_id)
 );
-CREATE INDEX IF NOT EXISTS idx_signal_inputs_run ON signal_inputs(run_id, input_id);
 CREATE INDEX IF NOT EXISTS idx_signal_inputs_input ON signal_inputs(input_id, source);
 
 CREATE TABLE IF NOT EXISTS idea_inputs (
@@ -135,7 +134,6 @@ CREATE TABLE IF NOT EXISTS idea_inputs (
     value_text TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (idea_id, input_id)
 );
-CREATE INDEX IF NOT EXISTS idx_idea_inputs_run ON idea_inputs(run_id);
 
 CREATE TABLE IF NOT EXISTS run_sources (
     run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -223,7 +221,6 @@ CREATE TABLE IF NOT EXISTS idea_matches (
     created_at TEXT NOT NULL,
     PRIMARY KEY (idea_id, signal_id, method)
 );
-CREATE INDEX IF NOT EXISTS idx_idea_matches_run ON idea_matches(run_id);
 
 CREATE TABLE IF NOT EXISTS idea_match_checks (
     idea_id TEXT PRIMARY KEY,
